@@ -5,6 +5,11 @@ import type { AppEnv, Env } from './env.ts';
 import { authMiddleware } from './middleware/auth.ts';
 import { authRoutes } from './modules/auth/routes.ts';
 import { orgRoutes } from './modules/org/routes.ts';
+import { procurementRoutes } from './modules/procurement/routes.ts';
+import { sourcingRoutes } from './modules/sourcing/routes.ts';
+import { operationsRoutes } from './modules/operations/routes.ts';
+import { financeRoutes } from './modules/finance/routes.ts';
+import { channelsRoutes } from './modules/channels/routes.ts';
 import { handleScheduled } from './cron/index.ts';
 import { fail, ok } from './lib/http.ts';
 
@@ -40,16 +45,14 @@ app.get('/api/health', (c) =>
   }),
 );
 
-// Core Stage 0 routes
+// Core & Stage 1 module routes
 app.route('/api/auth', authRoutes);
 app.route('/api/org', orgRoutes);
-
-// Stage 1 module mounts (implemented in parallel by Agents A–E)
-// app.route('/api/procurement', procurementRoutes);   // Agent A
-// app.route('/api/sourcing', sourcingRoutes);         // Agent B
-// app.route('/api/operations', operationsRoutes);     // Agent C
-// app.route('/api/finance', financeRoutes);           // Agent D
-// app.route('/api/channels', channelsRoutes);         // Agent E
+app.route('/api/procurement', procurementRoutes);
+app.route('/api/sourcing', sourcingRoutes);
+app.route('/api/operations', operationsRoutes);
+app.route('/api/finance', financeRoutes);
+app.route('/api/channels', channelsRoutes);
 
 app.notFound((c) => {
   if (c.req.path.startsWith('/api/')) {

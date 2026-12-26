@@ -252,7 +252,7 @@ export function LoginPage() {
           </Card>
 
           {/* Instant Demo Role Access */}
-          {import.meta.env.VITE_DEMO_MODE !== 'false' && (
+          {import.meta.env.VITE_DEMO_MODE === 'true' && (
             <Card>
               <CardHeader className="pb-2">
                 <CardTitle className="flex items-center gap-2 text-sm">

@@ -220,7 +220,7 @@ export function AppLayout() {
 
           <div className="flex items-center gap-2">
             {/* Quick Demo Role Switcher */}
-            {import.meta.env.VITE_DEMO_MODE !== 'false' && (
+            {import.meta.env.VITE_DEMO_MODE === 'true' && (
               <div className="hidden md:flex items-center gap-1.5 rounded-lg border border-border bg-surface-muted/40 px-2 py-1">
                 <UserCheck className="h-3.5 w-3.5 text-[#4F46E5]" />
                 <select

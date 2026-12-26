@@ -12,13 +12,13 @@
     "run_worker_first": ["/api/*"]
   },
   "vars": {
-    "ENVIRONMENT": "development",
-    "APP_URL": "http://localhost:5173",
-    "DEMO_MODE": "true",
+    "ENVIRONMENT": "production",
+    "APP_URL": "https://procureflow-ai.workers.dev",
+    "DEMO_MODE": "false",
     "AI_MODEL_PRIMARY": "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
     "AI_MODEL_FAST": "@cf/meta/llama-3.1-8b-instruct",
     "AI_MODEL_VISION": "@cf/meta/llama-3.2-11b-vision-instruct",
-    "STORAGE_BACKEND": "r2",
+    "STORAGE_BACKEND": "memory",
     "BREVO_SENDER_EMAIL": "no-reply@procureflow.app",
     "BREVO_SENDER_NAME": "ProcureFlow AI"
   },
@@ -26,16 +26,17 @@
     {
       "binding": "DB",
       "database_name": "procureflow-db",
-      "database_id": "00000000-0000-0000-0000-000000000000",
+      "database_id": "706fc4f6-c0b6-4b11-8284-763c969e8d67",
       "migrations_dir": "migrations"
     }
   ],
-  "r2_buckets": [
-    {
-      "binding": "BUCKET",
-      "bucket_name": "procureflow-files"
-    }
-  ],
+  // Enable R2 in Cloudflare Dashboard, create bucket `procureflow-files`, uncomment below, and set STORAGE_BACKEND="r2":
+  // "r2_buckets": [
+  //   {
+  //     "binding": "BUCKET",
+  //     "bucket_name": "procureflow-files"
+  //   }
+  // ],
   "ai": {
     "binding": "AI"
   },
