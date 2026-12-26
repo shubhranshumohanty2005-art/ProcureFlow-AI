@@ -1,37 +1,123 @@
 # ProcureFlow AI
 
-> AI-powered multi-tenant procure-to-pay platform with 3-way invoice matching, fraud detection, vendor risk scoring, and automated approvals — built to run on free tiers (Cloudflare Workers, D1, R2, Workers AI, Firebase Auth, Brevo, Telegram).
+> **Purchasing on autopilot, with control.**
+> Multi-tenant procure-to-pay platform with AI invoice matching, deterministic fraud detection, vendor risk scoring, spend analytics, and role-based approvals — built to run on **free tiers**.
 
-## Status
-- **Stage 0 (Foundation)**: Complete — database schema, seed data, strict TypeScript shared contracts, auth/RBAC/tenant middleware, swappable services, design system, app shell, Docker stack, and CI workflow.
-- **Stage 1 (Parallel Modules)**: Implementing via swarm agents A–E on isolated branches.
-- **Stage 2 (Integration & Release)**: End-to-end verification, Cloudflare deployment, and `v1.0.0` release.
+**Live Demo:** [https://procureflow-ai.codesentinel-app.workers.dev](https://procureflow-ai.codesentinel-app.workers.dev)
+**Repository:** [https://github.com/shubhranshumohanty2005-art/ProcureFlow-AI](https://github.com/shubhranshumohanty2005-art/ProcureFlow-AI)
 
-## Tech Stack
-- **Frontend**: React 19, Vite, Tailwind CSS v4, Radix UI / shadcn-style components, TanStack Query, React Router, React Hook Form, Zod, Recharts, Framer Motion, lucide-react, cmdk, sonner
-- **Backend**: Cloudflare Workers, Hono, Cron Triggers (1 Worker serves API + SPA)
-- **Database**: Cloudflare D1 + Drizzle ORM (money stored as integer paise, displayed in INR `₹`)
-- **Storage**: Cloudflare R2 behind a swappable `StorageService` interface
-- **AI**: Cloudflare Workers AI (`@cf/meta/llama-3.3-70b-instruct-fp8-fast`, `@cf/meta/llama-3.1-8b-instruct`, `@cf/meta/llama-3.2-11b-vision-instruct`)
-- **Auth**: Firebase Authentication (Google Sign-In + Email OTP custom token) verified with `jose`
-- **Channels**: Brevo free plan (300 emails/day), Telegram Bot API, Browser Web Speech API
+---
 
-## Quick Start (Local)
+## Screenshot
+
+> _Landing page preview (add captured screenshot at `docs/screenshots/landing-page.png` after enabling Chrome remote debugging or running locally):_
+> Live interactive landing page & workspace available at [https://procureflow-ai.codesentinel-app.workers.dev](https://procureflow-ai.codesentinel-app.workers.dev).
+
+---
+
+## Key Features
+
+### Platform & Governance
+- **Multi-tenant organizations** with strict server-side `orgId` isolation and 6 RBAC roles (`admin`, `employee`, `manager`, `finance`, `warehouse`, `vendor`)
+- **Authentication:** Firebase Google Sign-In + 6-digit single-use Email OTP (hashed in D1, 5-min expiry, 5 attempts, 60s cooldown, rate limited by email & IP, custom token sign-in)
+- **Onboarding:** create a new organization or accept an expiring role-scoped invite
+- **Budgets & approval rules:** tier-based routing, utilization thresholds, anti-self-approval guard
+- **Vendor portal & scorecards:** quality, delivery, price, and bank-change verification controls
+- **Immutable audit log** recording every state transition, approval, override, and financial event
+
+### Risk & Intelligence
+- **Split-screen invoice review** with AI extraction, per-field confidence flags, and human review
+- **Deterministic 3-way match** (PO vs Goods Receipt vs Invoice) with line-level variance in ₹
+- **Fraud detection:** duplicate invoices, unverified bank account changes, split orders crossing thresholds, round-sum & weekend flags
+- **Vendor risk score (0–100):** late deliveries, invoice error rates, bank changes, price changes
+- **Price anomaly alerts** on quotes and invoices
+- **Smart vendor recommendation** scoring price (45%), quality (30%), and delivery time (25%) with clear reasons
+
+### Finance & Planning
+- **Spend chat with charts:** predefined **parameterized** Drizzle queries + Recharts — *never runs AI-generated SQL*
+- **Budget forecasting** per department with burn rate & projected variance
+- **What-if simulator** for vendor switches and bulk buying discounts
+- **Early payment discount optimizer** ranking `2/10 Net 30` opportunities by implied APR
+- **Cash flow calendar** covering paid items, scheduled payables, due dates, and early-pay cutoffs
+- **Carbon estimate** by vendor & category (clearly labelled as a rough spend-based proxy, with editable emission factors)
+
+### Operations & Channels
+- **Contract tracker** with date/term extraction and 30-day expiry reminders
+- **Negotiation assistant** drafting counter-offers for a human to review and send
+- **Inventory reorder alerts** that create draft purchase requests
+- **Duplicate request detector** checking open PRs/POs and spare stock in other departments
+- **Returns & disputes tracker** with follow-up timelines until credit note is issued
+- **Approval bottleneck analytics** (cycle times, aging buckets, slowest queues)
+- **Email approvals** via expiring single-use links opening a confirmation page (POST-only decision)
+- **Telegram bot integration** for linking, delivery/alert notifications, and inline approvals
+- **Voice & text purchase requests** (browser Web Speech API + text fallback) that pre-fill the form for human confirmation
+
+---
+
+## Architecture & Safety
+
+- **Frontend:** React 19, Vite, Tailwind CSS v4, Radix UI, TanStack Query, React Router, React Hook Form, Zod, Recharts, Framer Motion, lucide-react, cmdk, sonner
+- **Backend:** Cloudflare Workers, Hono, Cron Triggers (`0 * * * *`, `0 4 * * *`) — single Worker serving API + SPA
+- **Database:** Cloudflare D1 + Drizzle ORM (35 tables, money stored as **integer paise**, formatted in **INR ₹**)
+- **Storage:** Swappable `StorageService` interface supporting Cloudflare R2 and in-memory fallback (`STORAGE_BACKEND=r2|memory`)
+- **AI:** Cloudflare Workers AI (model IDs configurable via `wrangler.jsonc`)
+- **Email & Alerts:** Brevo free plan (300/day) + Telegram Bot API
+- **AI Safety:** Untrusted document/user text is wrapped in `<document_data>` delimiters, treated strictly as data, and validated with Zod with deterministic fallbacks. Calculations, risk scores, fraud flags, and spend chat queries are 100% deterministic.
+- **Production Auth Safety:** `DEMO_MODE` is strictly `"false"` in production `wrangler.jsonc`. Demo role switching is restricted to local development / Docker.
+
+---
+
+## Local Development
+
 ```bash
 npm install
 cp .env.example .env
 cp .dev.vars.example .dev.vars
-npm run db:generate
+# Add your Firebase Web config to .env
+
 npm run db:migrate:local
 npm run db:seed:local
 npm run dev
 ```
 
-## Quick Start (Docker)
+Open [http://localhost:5173](http://localhost:5173).
+
+## Docker (Local Dev, Tests & CI)
+
 ```bash
 docker compose up --build
 ```
-Starts the Vite + Cloudflare Workers dev server with local D1, R2, and seeded Acme India demo data on `http://localhost:5173`.
+
+Production deploys directly to Cloudflare Workers (no paid container hosting required).
+
+## Scripts
+
+| Command | Description |
+|---|---|
+| `npm run dev` | Start Vite + Cloudflare Workers local dev server |
+| `npm run typecheck` | Strict TypeScript checks (client + worker) |
+| `npm run lint` | ESLint (`--max-warnings 0`) |
+| `npm run test` | Run Vitest unit & SSR component tests |
+| `npm run build` | Build Worker bundle & SPA assets |
+| `npm run deploy` | Build & deploy to Cloudflare Workers |
+
+## Production Deployment (Cloudflare Free Tier)
+
+1. `npx wrangler login`
+2. Create D1 database: `npx wrangler d1 create procureflow-db` and paste `database_id` into `wrangler.jsonc`
+3. Apply migrations & optional seed:
+   ```bash
+   npx wrangler d1 migrations apply procureflow-db --remote
+   npx tsx src/worker/db/seed-cli.ts scripts/seed.sql
+   npx wrangler d1 execute procureflow-db --remote --file=scripts/seed.sql
+   ```
+4. Set secrets via `npx wrangler secret put <KEY>`:
+   - `FIREBASE_CLIENT_EMAIL`, `FIREBASE_PRIVATE_KEY` (for Email OTP custom tokens)
+   - `BREVO_API_KEY` (for transactional emails)
+   - `TELEGRAM_BOT_TOKEN`, `TELEGRAM_WEBHOOK_SECRET` (optional)
+5. Deploy with `VITE_DEMO_MODE=false npm run build && npx wrangler deploy`
+6. *(Optional R2)* Enable R2 in Cloudflare Dashboard, create bucket `procureflow-files`, uncomment `r2_buckets` in `wrangler.jsonc`, and set `STORAGE_BACKEND="r2"`.
 
 ## License
+
 MIT © ProcureFlow AI Contributors
