@@ -1,0 +1,33 @@
+# Cloudflare Worker local secrets (copy to .dev.vars — NEVER commit .dev.vars)
+# In production, set these with: npx wrangler secret put <KEY>
+
+ENVIRONMENT=development
+APP_URL=http://localhost:5173
+DEMO_MODE=true
+
+# Firebase Authentication
+FIREBASE_PROJECT_ID=your-project-id
+# Service account email & PKCS8 private key (for signing Firebase Custom Tokens after Email OTP)
+FIREBASE_CLIENT_EMAIL=firebase-adminsdk-xxxxx@your-project-id.iam.gserviceaccount.com
+FIREBASE_PRIVATE_KEY="-----BEGIN PRIVATE KEY-----\nREPLACE_WITH_KEY\n-----END PRIVATE KEY-----\n"
+
+# Email OTP / Approvals — Brevo Free Plan (300 emails/day)
+BREVO_API_KEY=xkeysib-your-brevo-api-key
+BREVO_SENDER_EMAIL=no-reply@yourdomain.com
+BREVO_SENDER_NAME=ProcureFlow AI
+
+# Telegram Bot API (optional for alerts & quick approvals)
+TELEGRAM_BOT_TOKEN=123456:ABC-DEF-your-telegram-bot-token
+TELEGRAM_WEBHOOK_SECRET=replace-with-random-secret
+
+# Optional: HMAC secret for email approval link signing / OTP pepper
+OTP_PEPPER=replace-with-random-32-char-secret
+EMAIL_APPROVAL_SECRET=replace-with-random-32-char-secret
+
+# Workers AI models (also configured in wrangler.jsonc vars)
+AI_MODEL_PRIMARY=@cf/meta/llama-3.3-70b-instruct-fp8-fast
+AI_MODEL_FAST=@cf/meta/llama-3.1-8b-instruct
+AI_MODEL_VISION=@cf/meta/llama-3.2-11b-vision-instruct
+
+# Storage backend: r2 | local
+STORAGE_BACKEND=r2

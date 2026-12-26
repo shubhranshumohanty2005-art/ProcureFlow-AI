@@ -1,0 +1,10 @@
+node_modules
+dist
+.wrangler
+.git
+.env
+.dev.vars
+*.log
+coverage
+migrations/0002_seed.sql
+.qodo

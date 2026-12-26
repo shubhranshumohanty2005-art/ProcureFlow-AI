@@ -1,0 +1,36 @@
+# Dependencies
+node_modules/
+.pnp/
+.pnp.js
+
+# Builds & caches
+dist/
+build/
+.wrangler/
+.vite/
+*.tsbuildinfo
+coverage/
+
+# Secrets & env
+.env
+.env.local
+.env.*.local
+.dev.vars
+.dev.vars.*
+!.dev.vars.example
+!.env.example
+*.pem
+*service-account*.json
+
+# Logs & OS
+*.log
+npm-debug.log*
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+.qodo/
+
+# Generated seed SQL
+scripts/seed.sql
+migrations/0002_seed.sql

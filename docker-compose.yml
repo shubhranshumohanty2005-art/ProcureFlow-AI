@@ -1,0 +1,25 @@
+services:
+  app:
+    build:
+      context: .
+      target: dev
+    container_name: procureflow-ai-dev
+    ports:
+      - "5173:5173"
+      - "8787:8787"
+    volumes:
+      - .:/app
+      - procureflow_node_modules:/app/node_modules
+      - procureflow_wrangler_state:/app/.wrangler
+    environment:
+      - NODE_ENV=development
+      - DEMO_MODE=true
+      - APP_URL=http://localhost:5173
+    env_file:
+      - path: .env
+        required: false
+    restart: unless-stopped
+
+volumes:
+  procureflow_node_modules:
+  procureflow_wrangler_state:

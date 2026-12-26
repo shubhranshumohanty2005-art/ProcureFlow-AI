@@ -1,0 +1,388 @@
+import { Hono } from 'hono';
+import { eq, and, desc, isNull } from 'drizzle-orm';
+import {
+  acceptInviteSchema,
+  createOrgSchema,
+  requestOtpSchema,
+  verifyOtpSchema,
+} from '@shared/schemas.ts';
+import { OTP_POLICY, DEFAULT_EMISSION_FACTORS_KG_PER_INR } from '@shared/constants.ts';
+import { AUDIT_ACTIONS } from '@shared/events.ts';
+import type { AppEnv } from '../../env.ts';
+import { getDb, schema } from '../../db/client.ts';
+import { fail, generateId, nowIso, ok } from '../../lib/http.ts';
+import {
+  constantTimeEqual,
+  generateSixDigitCode,
+  hashOtp,
+  sha256Hex,
+} from '../../lib/crypto.ts';
+import { checkRateLimit } from '../../middleware/rateLimit.ts';
+import { requireAuth } from '../../middleware/auth.ts';
+import { buildOtpEmailHtml, sendEmail } from '../../services/email.ts';
+import { signFirebaseCustomToken } from '../../services/firebase-auth.ts';
+import { logAudit } from '../../services/audit.ts';
+
+export const authRoutes = new Hono<AppEnv>();
+
+// Return authenticated user & active org memberships
+authRoutes.get('/me', requireAuth, async (c) => {
+  const user = c.get('user')!;
+  const db = getDb(c.env.DB);
+  const memberships = await db
+    .select({
+      id: schema.organizations.id,
+      name: schema.organizations.name,
+      slug: schema.organizations.slug,
+      currency: schema.organizations.currency,
+      role: schema.orgMemberships.role,
+      departmentId: schema.orgMemberships.departmentId,
+      vendorId: schema.orgMemberships.vendorId,
+    })
+    .from(schema.orgMemberships)
+    .innerJoin(schema.organizations, eq(schema.orgMemberships.orgId, schema.organizations.id))
+    .where(and(eq(schema.orgMemberships.userId, user.id), eq(schema.orgMemberships.status, 'active')))
+    .all();
+
+  const tenant = c.get('tenant');
+  const activeOrg = tenant
+    ? memberships.find((m) => m.id === tenant.orgId) ?? memberships[0] ?? null
+    : memberships[0] ?? null;
+
+  return ok(c, {
+    ...user,
+    memberships,
+    activeOrg,
+    isDemoAuth: c.get('isDemoAuth'),
+  });
+});
+
+// List demo personas when DEMO_MODE is enabled
+authRoutes.get('/demo-users', async (c) => {
+  if (c.env.DEMO_MODE !== 'true') {
+    return ok(c, []);
+  }
+  const db = getDb(c.env.DB);
+  const rows = await db
+    .select({
+      email: schema.users.email,
+      name: schema.users.name,
+      role: schema.orgMemberships.role,
+      orgId: schema.organizations.id,
+      orgName: schema.organizations.name,
+      departmentId: schema.orgMemberships.departmentId,
+    })
+    .from(schema.users)
+    .innerJoin(schema.orgMemberships, eq(schema.users.id, schema.orgMemberships.userId))
+    .innerJoin(schema.organizations, eq(schema.orgMemberships.orgId, schema.organizations.id))
+    .where(eq(schema.organizations.slug, 'acme-india'))
+    .all();
+
+  return ok(c, rows);
+});
+
+// Request 6-digit Email OTP (rate-limited by email & IP, 60s resend cooldown)
+authRoutes.post('/otp/request', async (c) => {
+  const body = await c.req.json().catch(() => null);
+  const parsed = requestOtpSchema.safeParse(body);
+  if (!parsed.success) {
+    return fail(c, 'VALIDATION_ERROR', 'Please enter a valid email address', 400, parsed.error.flatten());
+  }
+
+  const email = parsed.data.email.toLowerCase();
+  const ip = c.req.header('CF-Connecting-IP') ?? c.req.header('X-Forwarded-For') ?? 'local';
+
+  // Rate limit per email & IP
+  const emailRl = await checkRateLimit(
+    c.env.DB,
+    `otp:email:${email}`,
+    OTP_POLICY.RATE_LIMIT_PER_EMAIL_PER_HOUR,
+    3600,
+  );
+  if (!emailRl.allowed) {
+    return fail(c, 'RATE_LIMITED', 'Too many OTP requests for this email. Try again later.', 429, {
+      retryAfterSeconds: emailRl.retryAfterSeconds,
+    });
+  }
+
+  const ipRl = await checkRateLimit(
+    c.env.DB,
+    `otp:ip:${ip}`,
+    OTP_POLICY.RATE_LIMIT_PER_IP_PER_HOUR,
+    3600,
+  );
+  if (!ipRl.allowed) {
+    return fail(c, 'RATE_LIMITED', 'Too many requests from this IP. Try again later.', 429, {
+      retryAfterSeconds: ipRl.retryAfterSeconds,
+    });
+  }
+
+  const db = getDb(c.env.DB);
+  const latest = await db
+    .select()
+    .from(schema.emailOtpCodes)
+    .where(eq(schema.emailOtpCodes.email, email))
+    .orderBy(desc(schema.emailOtpCodes.createdAt))
+    .get();
+
+  if (latest) {
+    const elapsedSec = (Date.now() - new Date(latest.createdAt).getTime()) / 1000;
+    if (elapsedSec < OTP_POLICY.RESEND_COOLDOWN_SECONDS) {
+      const wait = Math.ceil(OTP_POLICY.RESEND_COOLDOWN_SECONDS - elapsedSec);
+      return fail(c, 'COOLDOWN', `Please wait ${wait}s before requesting a new code`, 429, {
+        retryAfterSeconds: wait,
+      });
+    }
+  }
+
+  const code = generateSixDigitCode();
+  const codeHash = await hashOtp(email, code, c.env.OTP_PEPPER ?? '');
+  const createdAt = nowIso();
+  const expiresAt = new Date(Date.now() + OTP_POLICY.EXPIRY_SECONDS * 1000).toISOString();
+
+  await db.insert(schema.emailOtpCodes).values({
+    id: generateId('otp'),
+    email,
+    codeHash,
+    attempts: 0,
+    maxAttempts: OTP_POLICY.MAX_ATTEMPTS,
+    expiresAt,
+    ipAddress: ip,
+    createdAt,
+  });
+
+  const emailResult = await sendEmail(c.env, {
+    to: email,
+    subject: `Your ProcureFlow AI verification code: ${code}`,
+    html: buildOtpEmailHtml(code, OTP_POLICY.EXPIRY_SECONDS / 60),
+    text: `Your ProcureFlow AI code is ${code}. It expires in 5 minutes.`,
+  });
+
+  return ok(c, {
+    sent: emailResult.sent,
+    expiresInSeconds: OTP_POLICY.EXPIRY_SECONDS,
+    resendCooldownSeconds: OTP_POLICY.RESEND_COOLDOWN_SECONDS,
+    // Expose dev OTP ONLY when running in demo/console_dev mode with no Brevo key
+    ...(c.env.DEMO_MODE === 'true' && emailResult.provider === 'console_dev' ? { devCode: code } : {}),
+  });
+});
+
+// Verify Email OTP -> link or create user -> mint Firebase custom token
+authRoutes.post('/otp/verify', async (c) => {
+  const body = await c.req.json().catch(() => null);
+  const parsed = verifyOtpSchema.safeParse(body);
+  if (!parsed.success) {
+    return fail(c, 'VALIDATION_ERROR', 'Invalid code format', 400, parsed.error.flatten());
+  }
+
+  const email = parsed.data.email.toLowerCase();
+  const code = parsed.data.code;
+  const db = getDb(c.env.DB);
+
+  const otpRow = await db
+    .select()
+    .from(schema.emailOtpCodes)
+    .where(and(eq(schema.emailOtpCodes.email, email), isNull(schema.emailOtpCodes.consumedAt)))
+    .orderBy(desc(schema.emailOtpCodes.createdAt))
+    .get();
+
+  if (!otpRow) {
+    return fail(c, 'OTP_NOT_FOUND', 'No active verification code found. Request a new one.', 400);
+  }
+
+  if (new Date(otpRow.expiresAt).getTime() < Date.now()) {
+    return fail(c, 'OTP_EXPIRED', 'Verification code has expired. Request a new one.', 400);
+  }
+
+  if (otpRow.attempts >= otpRow.maxAttempts) {
+    return fail(c, 'OTP_LOCKED', 'Maximum verification attempts exceeded. Request a new code.', 429);
+  }
+
+  const expectedHash = await hashOtp(email, code, c.env.OTP_PEPPER ?? '');
+  if (!constantTimeEqual(expectedHash, otpRow.codeHash)) {
+    await db
+      .update(schema.emailOtpCodes)
+      .set({ attempts: otpRow.attempts + 1 })
+      .where(eq(schema.emailOtpCodes.id, otpRow.id));
+    const left = Math.max(otpRow.maxAttempts - (otpRow.attempts + 1), 0);
+    return fail(c, 'OTP_INVALID', `Incorrect code. ${left} attempt(s) remaining.`, 400);
+  }
+
+  // Single-use consumption
+  await db
+    .update(schema.emailOtpCodes)
+    .set({ consumedAt: nowIso() })
+    .where(eq(schema.emailOtpCodes.id, otpRow.id));
+
+  // Find or create user (link by verified email)
+  let userRow = await db.select().from(schema.users).where(eq(schema.users.email, email)).get();
+  if (!userRow) {
+    const id = generateId('usr');
+    const ts = nowIso();
+    await db.insert(schema.users).values({
+      id,
+      email,
+      emailVerified: true,
+      name: parsed.data.name ?? email.split('@')[0] ?? 'User',
+      createdAt: ts,
+      updatedAt: ts,
+    });
+    userRow = await db.select().from(schema.users).where(eq(schema.users.id, id)).get();
+  } else if (!userRow.emailVerified) {
+    await db
+      .update(schema.users)
+      .set({ emailVerified: true, updatedAt: nowIso() })
+      .where(eq(schema.users.id, userRow.id));
+  }
+
+  const uid = userRow!.firebaseUid ?? userRow!.id;
+  const customToken = await signFirebaseCustomToken(c.env, uid, { email });
+
+  return ok(c, {
+    user: {
+      id: userRow!.id,
+      email: userRow!.email,
+      name: userRow!.name,
+      emailVerified: true,
+    },
+    customToken,
+    // Fallback token ONLY in DEMO_MODE when Firebase service account key isn't configured yet
+    ...(customToken === null && c.env.DEMO_MODE === 'true'
+      ? { demoBearerToken: `demo:${userRow!.email}` }
+      : {}),
+  });
+});
+
+// Onboarding: create a new organization and become admin
+authRoutes.post('/onboarding/org', requireAuth, async (c) => {
+  const user = c.get('user')!;
+  const body = await c.req.json().catch(() => null);
+  const parsed = createOrgSchema.safeParse(body);
+  if (!parsed.success) {
+    return fail(c, 'VALIDATION_ERROR', 'Invalid organization details', 400, parsed.error.flatten());
+  }
+
+  const db = getDb(c.env.DB);
+  const existing = await db
+    .select()
+    .from(schema.organizations)
+    .where(eq(schema.organizations.slug, parsed.data.slug))
+    .get();
+  if (existing) {
+    return fail(c, 'SLUG_TAKEN', 'This organization URL slug is already in use', 409);
+  }
+
+  const orgId = generateId('org');
+  const deptId = generateId('dept');
+  const ts = nowIso();
+
+  await db.insert(schema.organizations).values({
+    id: orgId,
+    name: parsed.data.name,
+    slug: parsed.data.slug,
+    currency: 'INR',
+    createdAt: ts,
+    updatedAt: ts,
+  });
+
+  await db.insert(schema.departments).values({
+    id: deptId,
+    orgId,
+    name: 'General & Operations',
+    code: 'OPS',
+    headUserId: user.id,
+    createdAt: ts,
+  });
+
+  await db.insert(schema.orgMemberships).values({
+    id: generateId('mem'),
+    orgId,
+    userId: user.id,
+    role: 'admin',
+    departmentId: deptId,
+    status: 'active',
+    createdAt: ts,
+  });
+
+  // Seed default rough emission factors
+  for (const [category, meta] of Object.entries(DEFAULT_EMISSION_FACTORS_KG_PER_INR)) {
+    await db.insert(schema.emissionFactors).values({
+      id: generateId('ef'),
+      orgId,
+      category,
+      factorKgCo2PerInr: meta.factor,
+      sourceNote: meta.source,
+      isCustom: false,
+      updatedBy: user.id,
+      updatedAt: ts,
+    });
+  }
+
+  await logAudit(c.env.DB, {
+    orgId,
+    actorId: user.id,
+    actorName: user.name,
+    actorRole: 'admin',
+    entityType: 'organization',
+    entityId: orgId,
+    action: AUDIT_ACTIONS.ORG_CREATED,
+    summary: `Created organization "${parsed.data.name}"`,
+  });
+
+  return ok(c, { id: orgId, name: parsed.data.name, slug: parsed.data.slug, role: 'admin' }, 201);
+});
+
+// Onboarding: accept an invite token
+authRoutes.post('/onboarding/invite/accept', requireAuth, async (c) => {
+  const user = c.get('user')!;
+  const body = await c.req.json().catch(() => null);
+  const parsed = acceptInviteSchema.safeParse(body);
+  if (!parsed.success) {
+    return fail(c, 'VALIDATION_ERROR', 'Invalid invite token', 400);
+  }
+
+  const db = getDb(c.env.DB);
+  const tokenHash = await sha256Hex(parsed.data.token);
+  const invite = await db
+    .select()
+    .from(schema.invites)
+    .where(and(eq(schema.invites.tokenHash, tokenHash), isNull(schema.invites.acceptedAt)))
+    .get();
+
+  if (!invite) {
+    return fail(c, 'INVITE_NOT_FOUND', 'Invite is invalid or already used', 404);
+  }
+  if (new Date(invite.expiresAt).getTime() < Date.now()) {
+    return fail(c, 'INVITE_EXPIRED', 'Invite has expired', 410);
+  }
+
+  const ts = nowIso();
+  await db
+    .insert(schema.orgMemberships)
+    .values({
+      id: generateId('mem'),
+      orgId: invite.orgId,
+      userId: user.id,
+      role: invite.role,
+      departmentId: invite.departmentId,
+      vendorId: invite.vendorId,
+      status: 'active',
+      createdAt: ts,
+    })
+    .onConflictDoNothing();
+
+  await db.update(schema.invites).set({ acceptedAt: ts }).where(eq(schema.invites.id, invite.id));
+
+  await logAudit(c.env.DB, {
+    orgId: invite.orgId,
+    actorId: user.id,
+    actorName: user.name,
+    actorRole: invite.role,
+    entityType: 'invite',
+    entityId: invite.id,
+    action: AUDIT_ACTIONS.INVITE_ACCEPTED,
+    summary: `${user.email} accepted invite as ${invite.role}`,
+  });
+
+  return ok(c, { orgId: invite.orgId, role: invite.role });
+});
