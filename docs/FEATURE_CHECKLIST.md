@@ -13,13 +13,13 @@ Status legend:
 |---|---|---|---|---|
 | 1 | Multi-company accounts | working | Live API (`admin@acme.in` vs `ops@nimbus.in`) | Strictly isolated by server `orgId`: Acme=6 vendors, Nimbus=0 vendors |
 | 2 | Role-based access (6 roles) | working | Live API across `admin`, `manager`, `finance`, `warehouse`, `employee`, `vendor` | Zero 5xx across core APIs; Employee blocked from `/org/audit-logs` (`403 FORBIDDEN`) |
-| 3 | Onboarding & invites | fixed | Live API (`POST /api/org/invites`) + code audit | Fixed HTML escaping of org name and honest `emailSent`/`emailWarning` status when Brevo is unconfigured |
+| 3 | Onboarding & invites | fixed | Live API (`POST /api/org/invites`) + code audit | Fixed HTML escaping of org name and honest `emailSent`/`emailWarning` status when Gmail SMTP is unconfigured |
 | 4 | Google login (Firebase) | not tested | Build verified + Firebase Web config added to `.env` | Live Google OAuth popup requires Firebase Auth **Google provider enabled** + authorized domain `procureflow-ai.codesentinel-app.workers.dev` and manual browser sign-in |
-| 5 | Email OTP (6-digit) | fixed | Live API (`bad=400`, `cooldown=429`, `ok=200`, `reuse=400`) + `security.test.ts` | Fixed prod guard: without `BREVO_API_KEY`, returns `503 EMAIL_NOT_CONFIGURED`, deletes unused OTP, and **never logs or returns OTP**; dev console logs also redact OTP. Live email delivery needs `BREVO_API_KEY`; custom token minting needs `FIREBASE_CLIENT_EMAIL` & `FIREBASE_PRIVATE_KEY` |
+| 5 | Email OTP (6-digit) | fixed | Live API (`bad=400`, `cooldown=429`, `ok=200`, `reuse=400`) + `security.test.ts` | Replaced Brevo with hardened Gmail SMTP (`smtp.gmail.com:465`, `cloudflare:sockets`) with global `400/day` D1 cap and strict CRLF injection protection. Never logs or returns OTP codes (`devCode` removed). Live delivery needs `SMTP_USER` & `SMTP_PASS` Worker secrets; custom token minting needs `FIREBASE_CLIENT_EMAIL` & `FIREBASE_PRIVATE_KEY` |
 | 6 | Purchase requests | working | Live E2E (`POST /api/procurement/requests` → `201 PR-2026-0107`) + `procurement.test.ts` | Integer paise totals computed server-side |
 | 7 | Approvals (anti-self-approval) | working | Live E2E (`403 SELF_APPROVAL_FORBIDDEN`) + `GET /approvals/pending` + `procurement.test.ts` | Strict `canSelfApprove` guard blocks requester from approving own PR |
 | 8 | Budgets & approval rules | working | Live API (`GET /budgets`, `GET /rules`) + `procurement.test.ts` | Rule tier matching and utilization calculations verified |
-| 9 | Email approval links | fixed | Live API (`GET /email-approvals/:bad` → `404`) + code audit + `procurement.test.ts` | Fixed leak: `previewUrl` is now **withheld outside local dev**, and `sendEmail` never logs links in production. Live email delivery requires `BREVO_API_KEY` |
+| 9 | Email approval links | fixed | Live API (`GET /email-approvals/:bad` → `404`) + code audit + `procurement.test.ts` | `previewUrl` removed completely; links are never logged or returned to browser. Live email delivery requires `SMTP_USER` & `SMTP_PASS` |
 | 10 | Vendor portal | working | Live API (`GET /sourcing/portal/overview` as `vendor@techcore.in`) | Strictly scoped to `tenant.vendorId` |
 | 11 | Vendor scorecards | working | Live API (`GET /sourcing/vendors/vnd_techcore`) + `sourcing.test.ts` | Quality, delivery, price, and risk breakdown returned |
 | 12 | Quotes | working | Live API (`GET /sourcing/quotes`) + `sourcing.test.ts` | 3 seeded quotes with anomaly/recommendation scores |
@@ -36,7 +36,7 @@ Status legend:
 | 23 | Budget forecasting | working | Live API (`GET /finance/forecasting`) + `finance.test.ts` | Burn rate, projected spend, variance paise, risk status |
 | 24 | Contract reminders | working | Live API (`GET /sourcing/contracts` + `POST /channels/cron/run-now` → 2 expiring notified) + `sourcing.test.ts` | 30-day expiry window verified via cron sweep |
 | 25 | What-if simulator | working | Live API (`bulk_discount` → ₹69.2K net savings, `11.73%`) + `finance.test.ts` | Deterministic integer-paise math with disclaimer |
-| 26 | Negotiation drafts | fixed | Live API (`GET /sourcing/negotiations`) + code audit (`sendEmail` guard) | Drafts never auto-send; sending requires explicit human action and now honestly fails without `BREVO_API_KEY` in prod |
+| 26 | Negotiation drafts | fixed | Live API (`GET /sourcing/negotiations`) + code audit (`sendEmail` guard) | Drafts never auto-send; sending requires explicit human action and honestly fails without `SMTP_USER` & `SMTP_PASS` in prod |
 | 27 | Early payment optimizer | working | Live API (`GET /finance/early-pay?hurdleRatePct=12` → 2 eligible) + `finance.test.ts` | Deterministic implied APR ranking |
 | 28 | Cash flow calendar | working | Live API (`GET /finance/cash-flow`) + `finance.test.ts` | 90-day window covering due dates, cutoffs, and settled payouts |
 | 29 | Inventory reorder | working | Live API (`GET /operations/inventory` + cron sweep → 3 reorder alerts) | Flags `currentStock <= reorderPoint` and creates draft PRs |
@@ -52,5 +52,5 @@ Status legend:
 
 ## Production Safety Checks Verified
 - `DEMO_MODE=false` enforced on production Cloudflare Worker (`GET /api/auth/me` with `X-Demo-User` returns **`401 UNAUTHORIZED`**; `authMiddleware` now requires **both** `DEMO_MODE === 'true'` and `ENVIRONMENT !== 'production'`).
-- Without `BREVO_API_KEY` in production, OTP requests return `503 EMAIL_NOT_CONFIGURED`, delete the unused OTP row, and **never log or leak OTP codes or approval links**.
+- Without `SMTP_USER` & `SMTP_PASS` in production, OTP requests return `503 EMAIL_NOT_CONFIGURED`, delete the unused OTP row, and **never log or leak passwords, OTP codes, or approval links**.
 - Without Cloudflare R2 enabled, `/api/health` exposes `ephemeralStorage: true` and the app shell displays a visible amber warning banner.

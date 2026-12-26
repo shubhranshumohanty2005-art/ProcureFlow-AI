@@ -108,7 +108,9 @@ orgRoutes.post('/invites', requireRoles('admin'), async (c) => {
       expiresAt,
       acceptUrl,
       emailSent: emailResult.sent,
-      ...(emailResult.provider === 'unconfigured' ? { emailWarning: 'Email not configured — share invite link manually.' } : {}),
+      ...(emailResult.sent
+        ? {}
+        : { emailWarning: emailResult.error ?? 'Email not sent — share invite link manually.' }),
     },
     201,
   );

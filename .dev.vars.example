@@ -11,10 +11,17 @@ FIREBASE_PROJECT_ID=your-project-id
 FIREBASE_CLIENT_EMAIL=firebase-adminsdk-xxxxx@your-project-id.iam.gserviceaccount.com
 FIREBASE_PRIVATE_KEY="-----BEGIN PRIVATE KEY-----\nREPLACE_WITH_KEY\n-----END PRIVATE KEY-----\n"
 
-# Email OTP / Approvals — Brevo Free Plan (300 emails/day)
-BREVO_API_KEY=xkeysib-your-brevo-api-key
-BREVO_SENDER_EMAIL=no-reply@yourdomain.com
-BREVO_SENDER_NAME=ProcureFlow AI
+# Email OTP, Approval Links, Invites & Reminders — Gmail SMTP (port 465 implicit TLS)
+# Use a 16-character Google Account App Password (NOT your regular password).
+# In production, set SMTP_USER and SMTP_PASS with: npx wrangler secret put <KEY>
+SMTP_HOST=smtp.gmail.com
+SMTP_PORT=465
+SMTP_SECURE=true
+SMTP_USER=you@gmail.com
+SMTP_PASS=your-16-char-google-app-password
+SMTP_SENDER_NAME=ProcureFlow AI
+# Global daily cap kept safely below Gmail's 500/day free personal limit
+SMTP_DAILY_LIMIT=400
 
 # Telegram Bot API (optional for alerts & quick approvals)
 TELEGRAM_BOT_TOKEN=123456:ABC-DEF-your-telegram-bot-token

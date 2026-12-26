@@ -5,6 +5,17 @@ All notable changes to ProcureFlow AI will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.0.2] - 2026-12-26
+### Changed
+- Replaced Brevo HTTP API completely with **Gmail SMTP** (`smtp.gmail.com:465`, implicit TLS via `cloudflare:sockets`) for all transactional emails (OTP, approval links, invites, reminders, negotiations).
+- Reads `SMTP_USER` and `SMTP_PASS` from Worker secrets and uses `SMTP_USER` as the sender address.
+- Enforced a global daily send cap (`SMTP_DAILY_LIMIT`, default `400/day`) in D1 safely below Gmail's `500/day` free personal limit while preserving per-email and per-IP OTP rate limits.
+- Removed all Brevo code, environment variables, documentation references, and tests.
+
+### Security
+- Added strict CR/LF/NUL rejection on email addresses, names, and subjects to prevent header and SMTP command injection, plus RFC 5321 dot-stuffing and Base64 MIME body encoding.
+- Redacted `SMTP_PASS` from all returned SMTP error strings; never logs or returns passwords, OTP codes, or approval links to the browser (removed `devCode` and `previewUrl` returns completely).
+
 ## [1.0.1] - 2026-12-26
 ### Added
 - Windows one-click launcher `run.bat` (supports local dev & `run.bat docker`) with `scripts/seed-if-empty.mjs`, auto-copying missing `.env`/`.dev.vars` safely, local D1 migrations, seed-only-if-empty guard, and browser launch on health check.

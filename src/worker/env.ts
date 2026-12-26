@@ -21,10 +21,14 @@ export interface Env {
   FIREBASE_CLIENT_EMAIL?: string;
   FIREBASE_PRIVATE_KEY?: string;
 
-  // Brevo Email
-  BREVO_API_KEY?: string;
-  BREVO_SENDER_EMAIL: string;
-  BREVO_SENDER_NAME: string;
+  // Gmail SMTP (implicit TLS on port 465 via cloudflare:sockets)
+  SMTP_HOST?: string;
+  SMTP_PORT?: string;
+  SMTP_SECURE?: string;
+  SMTP_USER?: string;
+  SMTP_PASS?: string;
+  SMTP_SENDER_NAME?: string;
+  SMTP_DAILY_LIMIT?: string;
 
   // Telegram Bot API
   TELEGRAM_BOT_TOKEN?: string;

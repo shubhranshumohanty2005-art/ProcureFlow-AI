@@ -20,8 +20,11 @@
     "AI_MODEL_FAST": "@cf/meta/llama-3.1-8b-instruct",
     "AI_MODEL_VISION": "@cf/meta/llama-3.2-11b-vision-instruct",
     "STORAGE_BACKEND": "memory",
-    "BREVO_SENDER_EMAIL": "no-reply@procureflow.app",
-    "BREVO_SENDER_NAME": "ProcureFlow AI"
+    "SMTP_HOST": "smtp.gmail.com",
+    "SMTP_PORT": "465",
+    "SMTP_SECURE": "true",
+    "SMTP_SENDER_NAME": "ProcureFlow AI",
+    "SMTP_DAILY_LIMIT": "400"
   },
   "d1_databases": [
     {

@@ -164,27 +164,35 @@ authRoutes.post('/otp/request', async (c) => {
     return fail(
       c,
       'EMAIL_NOT_CONFIGURED',
-      'Email not configured. Ask your administrator to configure Brevo or sign in with Google.',
+      'Email not configured. Ask your administrator to set SMTP_USER and SMTP_PASS or sign in with Google.',
       503,
+    );
+  }
+
+  if (emailResult.provider === 'rate_limited') {
+    await db.delete(schema.emailOtpCodes).where(eq(schema.emailOtpCodes.id, otpId));
+    return fail(
+      c,
+      'EMAIL_DAILY_LIMIT',
+      emailResult.error ?? 'Daily email limit reached. Please try again tomorrow.',
+      429,
     );
   }
 
   if (!emailResult.sent) {
     await db.delete(schema.emailOtpCodes).where(eq(schema.emailOtpCodes.id, otpId));
-    return fail(c, 'EMAIL_SEND_FAILED', 'Unable to send verification email right now.', 502);
+    return fail(
+      c,
+      'EMAIL_SEND_FAILED',
+      emailResult.error ?? 'Unable to send verification email right now.',
+      502,
+    );
   }
 
-  const allowDevCode =
-    c.env.DEMO_MODE === 'true' &&
-    c.env.ENVIRONMENT !== 'production' &&
-    emailResult.provider === 'console_dev';
-
   return ok(c, {
-    sent: emailResult.sent,
+    sent: true,
     expiresInSeconds: OTP_POLICY.EXPIRY_SECONDS,
     resendCooldownSeconds: OTP_POLICY.RESEND_COOLDOWN_SECONDS,
-    // Expose dev OTP ONLY in local non-production demo mode when Brevo is unconfigured
-    ...(allowDevCode ? { devCode: code } : {}),
   });
 });
 

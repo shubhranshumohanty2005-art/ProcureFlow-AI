@@ -1,4 +1,13 @@
 import type { Env } from '../env.ts';
+import { checkRateLimit } from '../middleware/rateLimit.ts';
+
+export const DEFAULT_SMTP_HOST = 'smtp.gmail.com';
+export const DEFAULT_SMTP_PORT = 465;
+export const DEFAULT_SMTP_DAILY_LIMIT = 400; // Safely below Gmail's 500/day free personal limit
+const SMTP_TIMEOUT_MS = 12_000;
+
+const EMAIL_ADDR_RE = /^[a-zA-Z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-zA-Z0-9-]+(?:\.[a-zA-Z0-9-]+)+$/;
+const CONTROL_CHAR_RE = /[\r\n\0]/;
 
 export interface EmailMessage {
   to: string;
@@ -10,70 +19,362 @@ export interface EmailMessage {
 
 export interface EmailSendResult {
   sent: boolean;
-  provider: 'brevo' | 'console_dev' | 'unconfigured';
+  provider: 'gmail_smtp' | 'unconfigured' | 'rate_limited';
   messageId?: string;
   error?: string;
 }
 
+export interface SmtpSocketLike {
+  readable: ReadableStream<Uint8Array>;
+  writable: WritableStream<Uint8Array>;
+  close(): Promise<void>;
+}
+
+export type SmtpSocketFactory = (host: string, port: number) => SmtpSocketLike;
+
+/**
+ * Checks whether Gmail SMTP credentials are configured and not placeholder strings.
+ */
 export function isEmailConfigured(env: Env): boolean {
-  const apiKey = env.BREVO_API_KEY;
-  return Boolean(apiKey && apiKey.trim().length > 0 && !apiKey.startsWith('xkeysib-your-'));
+  const user = env.SMTP_USER?.trim();
+  const pass = env.SMTP_PASS?.trim();
+  if (!user || !pass) return false;
+  if (user.includes('you@gmail.com') || user.includes('your-gmail')) return false;
+  if (pass.includes('your-16-char') || pass.includes('REPLACE_WITH')) return false;
+  return EMAIL_ADDR_RE.test(user) && !CONTROL_CHAR_RE.test(user) && !CONTROL_CHAR_RE.test(pass);
 }
 
 /**
- * Brevo Free Plan transactional email sender (300 emails/day).
- * In production without BREVO_API_KEY, never logs message contents (OTPs, links)
- * and explicitly reports `provider: 'unconfigured'`.
+ * Strictly rejects CR, LF, and NUL bytes to prevent SMTP command & header injection.
  */
-export async function sendEmail(env: Env, message: EmailMessage): Promise<EmailSendResult> {
-  if (!isEmailConfigured(env)) {
-    const allowDevConsole = env.DEMO_MODE === 'true' && env.ENVIRONMENT !== 'production';
-    if (!allowDevConsole) {
-      return {
-        sent: false,
-        provider: 'unconfigured',
-        error: 'Email not configured. Add BREVO_API_KEY to enable email delivery.',
-      };
-    }
-    // In local dev mode only: log metadata without OTP codes, tokens, or approval URLs
-    console.log('[Email:console_dev] Email delivery simulated (BREVO_API_KEY not set in local dev)');
-    return { sent: true, provider: 'console_dev', messageId: `dev_${crypto.randomUUID()}` };
+export function assertNoHeaderInjection(value: string, fieldName: string): string {
+  if (CONTROL_CHAR_RE.test(value)) {
+    throw new Error(`Invalid ${fieldName}: line breaks or null bytes are not allowed`);
   }
+  return value;
+}
 
-  const apiKey = env.BREVO_API_KEY!;
+export function validateEmailAddress(address: string, fieldName: string): string {
+  const cleaned = assertNoHeaderInjection(address.trim(), fieldName);
+  if (!EMAIL_ADDR_RE.test(cleaned) || cleaned.length > 254) {
+    throw new Error(`Invalid ${fieldName} email address`);
+  }
+  return cleaned;
+}
+
+function encodeBase64Utf8(input: string): string {
+  const bytes = new TextEncoder().encode(input);
+  let binary = '';
+  for (let i = 0; i < bytes.length; i++) {
+    binary += String.fromCharCode(bytes[i]!);
+  }
+  return btoa(binary);
+}
+
+function wrapBase64(b64: string, width = 76): string {
+  const chunks: string[] = [];
+  for (let i = 0; i < b64.length; i += width) {
+    chunks.push(b64.slice(i, i + width));
+  }
+  return chunks.join('\r\n');
+}
+
+function encodeMimeHeader(value: string): string {
+  const safe = assertNoHeaderInjection(value, 'header');
+  if (/^[\x20-\x7E]*$/.test(safe)) return safe;
+  return `=?UTF-8?B?${encodeBase64Utf8(safe)}?=`;
+}
+
+function formatDisplayAddress(email: string, name?: string): string {
+  const safeEmail = validateEmailAddress(email, 'address');
+  if (!name?.trim()) return `<${safeEmail}>`;
+  const safeName = assertNoHeaderInjection(name.trim(), 'name').replace(/"/g, "'");
+  const encoded = /^[\x20-\x7E]*$/.test(safeName) ? `"${safeName}"` : encodeMimeHeader(safeName);
+  return `${encoded} <${safeEmail}>`;
+}
+
+/**
+ * RFC 5321 §4.5.2 transparency dot-stuffing for lines beginning with "."
+ */
+export function dotStuffMime(mime: string): string {
+  return mime.replace(/\r?\n/g, '\r\n').replace(/^\./gm, '..');
+}
+
+export function buildMimeMessage(params: {
+  fromEmail: string;
+  fromName: string;
+  toEmail: string;
+  toName?: string;
+  subject: string;
+  text: string;
+  html: string;
+  messageId: string;
+}): string {
+  const boundary = `pf_${crypto.randomUUID().replace(/-/g, '')}`;
+  const dateHeader = new Date().toUTCString();
+  const headers = [
+    `Date: ${dateHeader}`,
+    `From: ${formatDisplayAddress(params.fromEmail, params.fromName)}`,
+    `To: ${formatDisplayAddress(params.toEmail, params.toName)}`,
+    `Subject: ${encodeMimeHeader(params.subject)}`,
+    `Message-ID: <${params.messageId}>`,
+    'MIME-Version: 1.0',
+    `Content-Type: multipart/alternative; boundary="${boundary}"`,
+  ];
+
+  const body = [
+    `--${boundary}`,
+    'Content-Type: text/plain; charset="UTF-8"',
+    'Content-Transfer-Encoding: base64',
+    '',
+    wrapBase64(encodeBase64Utf8(params.text)),
+    `--${boundary}`,
+    'Content-Type: text/html; charset="UTF-8"',
+    'Content-Transfer-Encoding: base64',
+    '',
+    wrapBase64(encodeBase64Utf8(params.html)),
+    `--${boundary}--`,
+    '',
+  ].join('\r\n');
+
+  return `${headers.join('\r\n')}\r\n\r\n${body}`;
+}
+
+function redactSecret(text: string, secret: string): string {
+  if (!secret) return text;
+  const b64Secret = encodeBase64Utf8(secret);
+  return text.split(secret).join('[REDACTED]').split(b64Secret).join('[REDACTED]');
+}
+
+async function defaultSocketFactory(host: string, port: number): Promise<SmtpSocketLike> {
+  // Dynamic import keeps Node/Vitest unit tests decoupled from the Workers-only runtime module
+  const mod = await import('cloudflare:sockets');
+  return mod.connect(
+    { hostname: host, port },
+    { secureTransport: 'on', allowHalfOpen: false },
+  ) as SmtpSocketLike;
+}
+
+class SmtpLineReader {
+  private buffer = '';
+  private decoder = new TextDecoder();
+
+  constructor(private readonly reader: ReadableStreamDefaultReader<Uint8Array>) {}
+
+  async readResponse(timeoutMs: number): Promise<{ code: number; lines: string[]; raw: string }> {
+    const lines: string[] = [];
+    const deadline = Date.now() + timeoutMs;
+
+    while (true) {
+      let idx = this.buffer.indexOf('\r\n');
+      while (idx === -1) {
+        const remaining = deadline - Date.now();
+        if (remaining <= 0) {
+          throw new Error('SMTP read timed out');
+        }
+        const readPromise = this.reader.read();
+        const timeoutPromise = new Promise<never>((_, reject) =>
+          setTimeout(() => reject(new Error('SMTP read timed out')), remaining),
+        );
+        const { value, done } = await Promise.race([readPromise, timeoutPromise]);
+        if (done) {
+          if (this.buffer.trim()) {
+            const tail = this.buffer.trim();
+            this.buffer = '';
+            const code = Number.parseInt(tail.slice(0, 3), 10);
+            lines.push(tail);
+            return { code: Number.isFinite(code) ? code : 0, lines, raw: lines.join(' | ') };
+          }
+          throw new Error('SMTP connection closed unexpectedly by server');
+        }
+        this.buffer += this.decoder.decode(value, { stream: true });
+        idx = this.buffer.indexOf('\r\n');
+      }
+
+      const line = this.buffer.slice(0, idx);
+      this.buffer = this.buffer.slice(idx + 2);
+      lines.push(line);
+
+      // RFC 5321 §4.2.1: multi-line reply lines have "-" at index 3; final line has " " or end
+      if (line.length >= 3 && /^\d{3}( |$)/.test(line)) {
+        const code = Number.parseInt(line.slice(0, 3), 10);
+        return { code, lines, raw: lines.join(' | ') };
+      }
+    }
+  }
+}
+
+export async function sendViaSmtpSocket(
+  opts: {
+    host: string;
+    port: number;
+    user: string;
+    pass: string;
+    senderName: string;
+    message: EmailMessage;
+  },
+  socketFactory?: SmtpSocketFactory,
+): Promise<{ messageId: string }> {
+  const fromEmail = validateEmailAddress(opts.user, 'SMTP_USER');
+  const toEmail = validateEmailAddress(opts.message.to, 'to');
+  const subject = assertNoHeaderInjection(opts.message.subject, 'subject');
+  const senderName = assertNoHeaderInjection(opts.senderName, 'SMTP_SENDER_NAME');
+  const cleanPass = assertNoHeaderInjection(opts.pass.replace(/\s+/g, ''), 'SMTP_PASS');
+
+  const safeHost = assertNoHeaderInjection(opts.host.trim(), 'SMTP_HOST');
+  const domain = fromEmail.split('@')[1] ?? 'localhost';
+  const messageId = `${crypto.randomUUID()}@${domain}`;
+  const plainText = opts.message.text ?? opts.message.html.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
+
+  const socket = socketFactory
+    ? socketFactory(safeHost, opts.port)
+    : await defaultSocketFactory(safeHost, opts.port);
+
+  const encoder = new TextEncoder();
+  const writer = socket.writable.getWriter();
+  const reader = new SmtpLineReader(socket.readable.getReader());
+
+  const writeLine = async (line: string) => {
+    await writer.write(encoder.encode(`${line}\r\n`));
+  };
+
+  const expectCode = async (allowed: number[], step: string) => {
+    const res = await reader.readResponse(SMTP_TIMEOUT_MS);
+    if (!allowed.includes(res.code)) {
+      const safeRaw = redactSecret(res.raw, cleanPass).slice(0, 260);
+      throw new Error(`SMTP ${step} rejected (${res.code}): ${safeRaw}`);
+    }
+    return res;
+  };
 
   try {
-    const res = await fetch('https://api.brevo.com/v3/smtp/email', {
-      method: 'POST',
-      headers: {
-        'api-key': apiKey,
-        'content-type': 'application/json',
-        accept: 'application/json',
-      },
-      body: JSON.stringify({
-        sender: {
-          name: env.BREVO_SENDER_NAME || 'ProcureFlow AI',
-          email: env.BREVO_SENDER_EMAIL || 'no-reply@procureflow.app',
-        },
-        to: [{ email: message.to, ...(message.toName ? { name: message.toName } : {}) }],
-        subject: message.subject,
-        htmlContent: message.html,
-        ...(message.text ? { textContent: message.text } : {}),
-      }),
+    await expectCode([220], 'greeting');
+
+    await writeLine('EHLO procureflow.app');
+    await expectCode([250], 'EHLO');
+
+    // AUTH LOGIN avoids embedding user+pass in a single line
+    await writeLine('AUTH LOGIN');
+    await expectCode([334], 'AUTH LOGIN');
+
+    await writeLine(encodeBase64Utf8(fromEmail));
+    await expectCode([334], 'AUTH username');
+
+    await writeLine(encodeBase64Utf8(cleanPass));
+    await expectCode([235], 'AUTH password');
+
+    await writeLine(`MAIL FROM:<${fromEmail}>`);
+    await expectCode([250], 'MAIL FROM');
+
+    await writeLine(`RCPT TO:<${toEmail}>`);
+    await expectCode([250, 251], 'RCPT TO');
+
+    await writeLine('DATA');
+    await expectCode([354], 'DATA');
+
+    const mime = buildMimeMessage({
+      fromEmail,
+      fromName: senderName,
+      toEmail,
+      toName: opts.message.toName,
+      subject,
+      text: plainText,
+      html: opts.message.html,
+      messageId,
     });
 
-    if (!res.ok) {
-      const errBody = await res.text();
-      return { sent: false, provider: 'brevo', error: `Brevo ${res.status}: ${errBody.slice(0, 200)}` };
-    }
+    await writer.write(encoder.encode(`${dotStuffMime(mime)}\r\n.\r\n`));
+    await expectCode([250], 'message body');
 
-    const body = (await res.json()) as { messageId?: string };
-    return { sent: true, provider: 'brevo', messageId: body.messageId };
+    await writeLine('QUIT');
+    await reader.readResponse(3000).catch(() => undefined);
+
+    return { messageId };
+  } finally {
+    try {
+      writer.releaseLock();
+    } catch {
+      // ignore
+    }
+    await socket.close().catch(() => undefined);
+  }
+}
+
+function parseDailyLimit(raw?: string): number {
+  const n = Number.parseInt(raw ?? '', 10);
+  if (Number.isFinite(n) && n > 0 && n <= 490) return n;
+  return DEFAULT_SMTP_DAILY_LIMIT;
+}
+
+/**
+ * Sends transactional email via Gmail SMTP (`smtp.gmail.com:465`, implicit TLS).
+ * Enforces a global daily cap in D1 below Gmail's 500/day free limit.
+ * NEVER logs passwords, OTP codes, approval links, or message bodies.
+ */
+export async function sendEmail(
+  env: Env,
+  message: EmailMessage,
+  opts?: { socketFactory?: SmtpSocketFactory; skipDailyCap?: boolean },
+): Promise<EmailSendResult> {
+  if (!isEmailConfigured(env)) {
+    return {
+      sent: false,
+      provider: 'unconfigured',
+      error: 'Email not configured. Set SMTP_USER and SMTP_PASS Worker secrets.',
+    };
+  }
+
+  // Reject header / SMTP injection before consuming daily quota or opening sockets
+  try {
+    validateEmailAddress(message.to, 'to');
+    assertNoHeaderInjection(message.subject, 'subject');
+    if (message.toName) assertNoHeaderInjection(message.toName, 'toName');
   } catch (err) {
     return {
       sent: false,
-      provider: 'brevo',
-      error: err instanceof Error ? err.message : 'Unknown email error',
+      provider: 'gmail_smtp',
+      error: err instanceof Error ? err.message : 'Invalid email parameters',
+    };
+  }
+
+  // Enforce global daily send cap safely below Gmail's 500/day free limit
+  if (!opts?.skipDailyCap && env.DB && typeof env.DB.prepare === 'function') {
+    const dayKey = new Date().toISOString().slice(0, 10);
+    const limit = parseDailyLimit(env.SMTP_DAILY_LIMIT);
+    const cap = await checkRateLimit(env.DB, `smtp:daily:${dayKey}`, limit, 86_400);
+    if (!cap.allowed) {
+      return {
+        sent: false,
+        provider: 'rate_limited',
+        error: `Daily email send limit reached (${limit}/day). Try again tomorrow.`,
+      };
+    }
+  }
+
+  const host = env.SMTP_HOST?.trim() || DEFAULT_SMTP_HOST;
+  const port = Number.parseInt(env.SMTP_PORT ?? '', 10) || DEFAULT_SMTP_PORT;
+  const senderName = env.SMTP_SENDER_NAME?.trim() || 'ProcureFlow AI';
+
+  try {
+    const { messageId } = await sendViaSmtpSocket(
+      {
+        host,
+        port,
+        user: env.SMTP_USER!.trim(),
+        pass: env.SMTP_PASS!.trim(),
+        senderName,
+        message,
+      },
+      opts?.socketFactory,
+    );
+    return { sent: true, provider: 'gmail_smtp', messageId };
+  } catch (err) {
+    const rawMsg = err instanceof Error ? err.message : 'SMTP connection failed';
+    const safeMsg = redactSecret(rawMsg, env.SMTP_PASS ?? '').slice(0, 260);
+    return {
+      sent: false,
+      provider: 'gmail_smtp',
+      error: safeMsg,
     };
   }
 }
@@ -84,7 +385,7 @@ export function buildOtpEmailHtml(code: string, expiryMinutes = 5): string {
     <h2 style="color:#0f172a;margin:0 0 8px;">Your ProcureFlow AI sign-in code</h2>
     <p style="color:#475569;font-size:14px;margin:0 0 20px;">Use this single-use verification code within ${expiryMinutes} minutes.</p>
     <div style="font-size:32px;font-weight:700;letter-spacing:8px;color:#4f46e5;background:#eef2ff;padding:16px;border-radius:8px;text-align:center;">
-      ${code}
+      ${escapeHtml(code)}
     </div>
     <p style="color:#64748b;font-size:12px;margin:20px 0 0;">If you did not request this code, you can safely ignore this email.</p>
   </div>`;
