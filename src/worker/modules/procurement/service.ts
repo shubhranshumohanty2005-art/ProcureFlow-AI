@@ -834,7 +834,7 @@ async function issueApprovalEmailToken(
     departmentName: string;
     prId: string;
   },
-): Promise<{ expiresAt: string; emailSent: boolean; previewUrl: string }> {
+): Promise<{ expiresAt: string; emailSent: boolean; emailError?: string; previewUrl?: string }> {
   const db = getDb(env.DB);
   const rawToken = generateOpaqueToken(32);
   const tokenHash = await sha256Hex(rawToken);
@@ -883,7 +883,13 @@ async function issueApprovalEmailToken(
     channels: emailResult.sent ? ['in_app', 'email'] : ['in_app'],
   });
 
-  return { expiresAt, emailSent: emailResult.sent, previewUrl: confirmUrl };
+  const allowPreviewLink = env.DEMO_MODE === 'true' && env.ENVIRONMENT !== 'production';
+  return {
+    expiresAt,
+    emailSent: emailResult.sent,
+    ...(emailResult.provider === 'unconfigured' ? { emailError: 'Email not configured' } : {}),
+    ...(allowPreviewLink ? { previewUrl: confirmUrl } : {}),
+  };
 }
 
 export async function submitPurchaseRequest(

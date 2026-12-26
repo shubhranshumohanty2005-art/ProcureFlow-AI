@@ -57,9 +57,9 @@ authRoutes.get('/me', requireAuth, async (c) => {
   });
 });
 
-// List demo personas when DEMO_MODE is enabled
+// List demo personas when DEMO_MODE is enabled (never in production)
 authRoutes.get('/demo-users', async (c) => {
-  if (c.env.DEMO_MODE !== 'true') {
+  if (c.env.DEMO_MODE !== 'true' || c.env.ENVIRONMENT === 'production') {
     return ok(c, []);
   }
   const db = getDb(c.env.DB);
@@ -140,8 +140,9 @@ authRoutes.post('/otp/request', async (c) => {
   const createdAt = nowIso();
   const expiresAt = new Date(Date.now() + OTP_POLICY.EXPIRY_SECONDS * 1000).toISOString();
 
+  const otpId = generateId('otp');
   await db.insert(schema.emailOtpCodes).values({
-    id: generateId('otp'),
+    id: otpId,
     email,
     codeHash,
     attempts: 0,
@@ -158,12 +159,32 @@ authRoutes.post('/otp/request', async (c) => {
     text: `Your ProcureFlow AI code is ${code}. It expires in 5 minutes.`,
   });
 
+  if (emailResult.provider === 'unconfigured') {
+    await db.delete(schema.emailOtpCodes).where(eq(schema.emailOtpCodes.id, otpId));
+    return fail(
+      c,
+      'EMAIL_NOT_CONFIGURED',
+      'Email not configured. Ask your administrator to configure Brevo or sign in with Google.',
+      503,
+    );
+  }
+
+  if (!emailResult.sent) {
+    await db.delete(schema.emailOtpCodes).where(eq(schema.emailOtpCodes.id, otpId));
+    return fail(c, 'EMAIL_SEND_FAILED', 'Unable to send verification email right now.', 502);
+  }
+
+  const allowDevCode =
+    c.env.DEMO_MODE === 'true' &&
+    c.env.ENVIRONMENT !== 'production' &&
+    emailResult.provider === 'console_dev';
+
   return ok(c, {
     sent: emailResult.sent,
     expiresInSeconds: OTP_POLICY.EXPIRY_SECONDS,
     resendCooldownSeconds: OTP_POLICY.RESEND_COOLDOWN_SECONDS,
-    // Expose dev OTP ONLY when running in demo/console_dev mode with no Brevo key
-    ...(c.env.DEMO_MODE === 'true' && emailResult.provider === 'console_dev' ? { devCode: code } : {}),
+    // Expose dev OTP ONLY in local non-production demo mode when Brevo is unconfigured
+    ...(allowDevCode ? { devCode: code } : {}),
   });
 });
 
@@ -246,8 +267,8 @@ authRoutes.post('/otp/verify', async (c) => {
       emailVerified: true,
     },
     customToken,
-    // Fallback token ONLY in DEMO_MODE when Firebase service account key isn't configured yet
-    ...(customToken === null && c.env.DEMO_MODE === 'true'
+    // Fallback token ONLY in local non-production DEMO_MODE when Firebase service account isn't configured
+    ...(customToken === null && c.env.DEMO_MODE === 'true' && c.env.ENVIRONMENT !== 'production'
       ? { demoBearerToken: `demo:${userRow!.email}` }
       : {}),
   });

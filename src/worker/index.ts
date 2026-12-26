@@ -10,6 +10,8 @@ import { sourcingRoutes } from './modules/sourcing/routes.ts';
 import { operationsRoutes } from './modules/operations/routes.ts';
 import { financeRoutes } from './modules/finance/routes.ts';
 import { channelsRoutes } from './modules/channels/routes.ts';
+import { isEmailConfigured } from './services/email.ts';
+import { isTelegramConfigured } from './services/telegram.ts';
 import { handleScheduled } from './cron/index.ts';
 import { fail, ok } from './lib/http.ts';
 
@@ -34,16 +36,21 @@ app.use('/api/*', async (c, next) => {
 });
 app.use('/api/*', authMiddleware);
 
-// Health check
-app.get('/api/health', (c) =>
-  ok(c, {
+// Health check (safe booleans/metadata only — no secrets)
+app.get('/api/health', (c) => {
+  const usingR2 = c.env.STORAGE_BACKEND !== 'memory' && Boolean(c.env.BUCKET);
+  return ok(c, {
     status: 'healthy',
     service: 'procureflow-ai',
     environment: c.env.ENVIRONMENT,
-    demoMode: c.env.DEMO_MODE === 'true',
+    demoMode: c.env.DEMO_MODE === 'true' && c.env.ENVIRONMENT !== 'production',
+    storageBackend: usingR2 ? 'r2' : 'memory',
+    ephemeralStorage: !usingR2,
+    emailConfigured: isEmailConfigured(c.env),
+    telegramConfigured: isTelegramConfigured(c.env),
     timestamp: new Date().toISOString(),
-  }),
-);
+  });
+});
 
 // Core & Stage 1 module routes
 app.route('/api/auth', authRoutes);

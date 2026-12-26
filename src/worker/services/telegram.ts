@@ -2,8 +2,13 @@ import type { Env } from '../env.ts';
 
 export interface TelegramResult {
   sent: boolean;
-  provider: 'telegram' | 'console_dev';
+  provider: 'telegram' | 'console_dev' | 'unconfigured';
   error?: string;
+}
+
+export function isTelegramConfigured(env: Env): boolean {
+  const token = env.TELEGRAM_BOT_TOKEN;
+  return Boolean(token && token.trim().length > 0 && !token.includes('your-telegram-bot-token'));
 }
 
 export async function sendTelegramMessage(
@@ -14,11 +19,20 @@ export async function sendTelegramMessage(
     inline_keyboard: Array<Array<{ text: string; callback_data?: string; url?: string }>>;
   },
 ): Promise<TelegramResult> {
-  const token = env.TELEGRAM_BOT_TOKEN;
-  if (!token || token.includes('your-telegram-bot-token')) {
-    console.log(`[Telegram:console_dev] Chat=${chatId} Text="${text}"`);
+  if (!isTelegramConfigured(env)) {
+    const allowDevConsole = env.DEMO_MODE === 'true' && env.ENVIRONMENT !== 'production';
+    if (!allowDevConsole) {
+      return {
+        sent: false,
+        provider: 'unconfigured',
+        error: 'Telegram bot not configured. Add TELEGRAM_BOT_TOKEN to enable alerts.',
+      };
+    }
+    console.log('[Telegram:console_dev] Telegram delivery simulated (TELEGRAM_BOT_TOKEN not set in local dev)');
     return { sent: true, provider: 'console_dev' };
   }
+
+  const token = env.TELEGRAM_BOT_TOKEN!;
 
   try {
     const res = await fetch(`https://api.telegram.org/bot${token}/sendMessage`, {

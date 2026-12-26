@@ -10,23 +10,37 @@ export interface EmailMessage {
 
 export interface EmailSendResult {
   sent: boolean;
-  provider: 'brevo' | 'console_dev';
+  provider: 'brevo' | 'console_dev' | 'unconfigured';
   messageId?: string;
   error?: string;
 }
 
+export function isEmailConfigured(env: Env): boolean {
+  const apiKey = env.BREVO_API_KEY;
+  return Boolean(apiKey && apiKey.trim().length > 0 && !apiKey.startsWith('xkeysib-your-'));
+}
+
 /**
  * Brevo Free Plan transactional email sender (300 emails/day).
- * Gracefully logs in dev/demo when BREVO_API_KEY is not configured.
+ * In production without BREVO_API_KEY, never logs message contents (OTPs, links)
+ * and explicitly reports `provider: 'unconfigured'`.
  */
 export async function sendEmail(env: Env, message: EmailMessage): Promise<EmailSendResult> {
-  const apiKey = env.BREVO_API_KEY;
-  if (!apiKey || apiKey.startsWith('xkeysib-your-')) {
-    console.log(
-      `[Email:console_dev] To=${message.to} Subject="${message.subject}"`,
-    );
+  if (!isEmailConfigured(env)) {
+    const allowDevConsole = env.DEMO_MODE === 'true' && env.ENVIRONMENT !== 'production';
+    if (!allowDevConsole) {
+      return {
+        sent: false,
+        provider: 'unconfigured',
+        error: 'Email not configured. Add BREVO_API_KEY to enable email delivery.',
+      };
+    }
+    // In local dev mode only: log metadata without OTP codes, tokens, or approval URLs
+    console.log('[Email:console_dev] Email delivery simulated (BREVO_API_KEY not set in local dev)');
     return { sent: true, provider: 'console_dev', messageId: `dev_${crypto.randomUUID()}` };
   }
+
+  const apiKey = env.BREVO_API_KEY!;
 
   try {
     const res = await fetch('https://api.brevo.com/v3/smtp/email', {

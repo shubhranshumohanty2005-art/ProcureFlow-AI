@@ -67,6 +67,24 @@
 
 ---
 
+## Windows One-Click Launcher (`run.bat`)
+
+Double-click **`run.bat`** (or run from Command Prompt):
+
+```bat
+run.bat          :: Local Node + Wrangler D1 dev server (auto-opens browser)
+run.bat docker   :: Start using Docker Compose (local D1 & demo seed)
+```
+
+What `run.bat` does safely:
+- Checks that Node.js and npm are installed (shows clear instructions if missing)
+- Installs dependencies if `node_modules` is missing
+- Creates `.env` and `.dev.vars` from the `.example` files **only if they do not exist** (never overwrites)
+- Applies local D1 migrations (`--local --persist-to .wrangler/state`)
+- Seeds demo data **only when the local database is empty**
+- Waits until `/api/health` is ready and opens `http://localhost:5173`
+- Never touches the remote D1 database or deploys
+
 ## Local Development
 
 ```bash

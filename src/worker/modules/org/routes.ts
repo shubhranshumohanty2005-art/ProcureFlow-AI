@@ -80,10 +80,12 @@ orgRoutes.post('/invites', requireRoles('admin'), async (c) => {
   });
 
   const acceptUrl = `${c.env.APP_URL}/onboarding?invite=${token}`;
-  await sendEmail(c.env, {
+  const escape = (s: string) =>
+    s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+  const emailResult = await sendEmail(c.env, {
     to: parsed.data.email,
     subject: `You're invited to ${tenant.orgName} on ProcureFlow AI`,
-    html: `<p>You have been invited to join <strong>${tenant.orgName}</strong> as <strong>${parsed.data.role}</strong>.</p><p><a href="${acceptUrl}">Accept Invitation</a></p>`,
+    html: `<p>You have been invited to join <strong>${escape(tenant.orgName)}</strong> as <strong>${escape(parsed.data.role)}</strong>.</p><p><a href="${escape(acceptUrl)}">Accept Invitation</a></p>`,
   });
 
   await logAudit(c.env.DB, {
@@ -97,7 +99,19 @@ orgRoutes.post('/invites', requireRoles('admin'), async (c) => {
     summary: `Invited ${parsed.data.email} as ${parsed.data.role}`,
   });
 
-  return ok(c, { id, email: parsed.data.email, role: parsed.data.role, expiresAt, acceptUrl }, 201);
+  return ok(
+    c,
+    {
+      id,
+      email: parsed.data.email,
+      role: parsed.data.role,
+      expiresAt,
+      acceptUrl,
+      emailSent: emailResult.sent,
+      ...(emailResult.provider === 'unconfigured' ? { emailWarning: 'Email not configured — share invite link manually.' } : {}),
+    },
+    201,
+  );
 });
 
 // Audit log (admin & finance)

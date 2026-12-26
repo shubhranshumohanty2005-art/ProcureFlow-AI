@@ -1,7 +1,9 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Link, Outlet, useLocation, useNavigate } from 'react-router-dom';
+import { useQuery } from '@tanstack/react-query';
 import { Command } from 'cmdk';
 import {
+  AlertTriangle,
   Bell,
   ChevronLeft,
   ChevronRight,
@@ -15,6 +17,7 @@ import {
   X,
 } from 'lucide-react';
 import { ROLE_LABELS } from '@shared/constants.ts';
+import { api } from '@/lib/api';
 import { NAV_ITEMS } from '@/app/nav';
 import { useAuth } from '@/app/AuthProvider';
 import { useTheme } from '@/app/ThemeProvider';
@@ -41,6 +44,17 @@ export function AppLayout() {
   const [mobileOpen, setMobileOpen] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [search, setSearch] = useState('');
+  const [hideStorageWarn, setHideStorageWarn] = useState(false);
+
+  const healthQ = useQuery({
+    queryKey: ['system-health'],
+    queryFn: () =>
+      api.get<{ ephemeralStorage?: boolean; storageBackend?: string; emailConfigured?: boolean }>(
+        '/health',
+      ),
+    staleTime: 300_000,
+    retry: false,
+  });
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -265,6 +279,30 @@ export function AppLayout() {
         {/* Scrollable route view */}
         <main className="flex-1 overflow-y-auto px-4 py-6 lg:px-8">
           <div className="mx-auto max-w-[1440px]">
+            {healthQ.data?.ephemeralStorage && !hideStorageWarn && (
+              <div
+                role="alert"
+                className="mb-4 flex items-start gap-2.5 rounded-xl border border-amber-200 bg-amber-50/90 px-4 py-2.5 text-xs text-amber-900 dark:border-amber-900/60 dark:bg-amber-950/50 dark:text-amber-200"
+              >
+                <AlertTriangle className="h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400 mt-0.5" />
+                <div className="flex-1">
+                  <strong>Temporary file storage active:</strong> Cloudflare R2 is not enabled, so
+                  uploaded invoice/contract files are stored in temporary memory and may be lost on
+                  Worker restart. Enable R2 and set{' '}
+                  <code className="rounded bg-amber-100 px-1 py-0.5 font-mono text-[11px] dark:bg-amber-900/60">
+                    STORAGE_BACKEND=&quot;r2&quot;
+                  </code>{' '}
+                  for persistent storage.
+                </div>
+                <button
+                  onClick={() => setHideStorageWarn(true)}
+                  aria-label="Dismiss storage warning"
+                  className="rounded p-0.5 hover:bg-amber-200/60 dark:hover:bg-amber-900/60 cursor-pointer"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            )}
             <Outlet />
           </div>
         </main>

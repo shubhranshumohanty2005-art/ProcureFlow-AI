@@ -5,6 +5,21 @@ All notable changes to ProcureFlow AI will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.0.1] - 2026-12-26
+### Added
+- Windows one-click launcher `run.bat` (supports local dev & `run.bat docker`) with `scripts/seed-if-empty.mjs`, auto-copying missing `.env`/`.dev.vars` safely, local D1 migrations, seed-only-if-empty guard, and browser launch on health check.
+- Full 38-item audit table in `docs/FEATURE_CHECKLIST.md`.
+- Production safety regression test suite (`src/worker/services/security.test.ts`, total 78/78 passing).
+- Visible amber UI warning banner in `AppLayout` when ephemeral in-memory storage is active (Cloudflare R2 not enabled).
+- Safe operational metadata flags (`storageBackend`, `ephemeralStorage`, `emailConfigured`, `telegramConfigured`) on `/api/health`.
+
+### Fixed
+- **Email OTP & Brevo safety:** In production without `BREVO_API_KEY`, `sendEmail` never logs message contents or returns `sent: true`, `/api/auth/otp/request` deletes the unused OTP row and returns `503 EMAIL_NOT_CONFIGURED`, and dev console logs redact OTP codes and links.
+- **Email approval link exposure:** `previewUrl` is now strictly withheld outside local non-production dev mode.
+- **Telegram safety:** `sendTelegramMessage` never logs message bodies or returns `sent: true` in production without `TELEGRAM_BOT_TOKEN`.
+- **Demo auth bypass hardening:** `X-Demo-User`, `demo:*` tokens, `/demo-users`, `devCode`, and `demoBearerToken` now require both `DEMO_MODE === 'true'` and `ENVIRONMENT !== 'production'`.
+- **Invite email HTML escaping & honest status:** Escaped org name/role in invite emails and surfaced `emailSent`/`emailWarning` honestly.
+
 ## [1.0.0] - 2026-12-26
 ### Added
 - **Multi-tenant SaaS foundation**: strict D1 schema (35 tables, integer paise INR), Firebase Google Sign-In + Email OTP custom token auth, RBAC (`admin`, `employee`, `manager`, `finance`, `warehouse`, `vendor`), onboarding, org switcher, and immutable audit log.

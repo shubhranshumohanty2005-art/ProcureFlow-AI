@@ -20,6 +20,8 @@ export const authMiddleware = createMiddleware<AppEnv>(async (c, next) => {
   c.set('tenant', null);
   c.set('isDemoAuth', false);
 
+  const allowDemoAuth = c.env.DEMO_MODE === 'true' && c.env.ENVIRONMENT !== 'production';
+
   if (authHeader?.startsWith('Bearer ')) {
     const token = authHeader.slice(7).trim();
     const projectId = c.env.FIREBASE_PROJECT_ID;
@@ -85,7 +87,7 @@ export const authMiddleware = createMiddleware<AppEnv>(async (c, next) => {
       } catch {
         return fail(c, 'INVALID_TOKEN', 'Invalid or expired authentication token', 401);
       }
-    } else if (c.env.DEMO_MODE === 'true' && token.startsWith('demo:')) {
+    } else if (allowDemoAuth && token.startsWith('demo:')) {
       const demoEmail = token.slice(5).toLowerCase().trim();
       const userRow = await db
         .select()
@@ -105,7 +107,7 @@ export const authMiddleware = createMiddleware<AppEnv>(async (c, next) => {
         c.set('isDemoAuth', true);
       }
     }
-  } else if (c.env.DEMO_MODE === 'true' && demoUserHeader) {
+  } else if (allowDemoAuth && demoUserHeader) {
     const userRow = await db
       .select()
       .from(schema.users)
