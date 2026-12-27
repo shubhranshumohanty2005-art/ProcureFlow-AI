@@ -175,7 +175,13 @@ function createFakeDb() {
           return chain;
         },
         all: async () => runAll(),
-        get: async () => runAll()[0] ?? undefined,
+        get: async () => {
+          const rows = runAll();
+          if (tableKey === 'emailOtpCodes' && rows.length > 1) {
+            rows.sort((a, b) => String(b.createdAt ?? '').localeCompare(String(a.createdAt ?? '')));
+          }
+          return rows[0] ?? undefined;
+        },
       };
       return chain;
     },
@@ -243,11 +249,16 @@ vi.mock('../../services/audit.ts', () => ({
   createNotification: vi.fn(async () => undefined),
 }));
 
-vi.mock('../../services/firebase-auth.ts', () => ({
-  signFirebaseCustomToken: vi.fn(async () => null),
-}));
+vi.mock('../../services/firebase-auth.ts', async (importOriginal) => {
+  const actual = await importOriginal<Record<string, unknown>>();
+  return {
+    ...actual,
+    signFirebaseCustomToken: vi.fn(async () => null),
+  };
+});
 
 import { authRoutes } from './routes.ts';
+import { normalizePrivateKeyPem, signFirebaseCustomToken } from '../../services/firebase-auth.ts';
 
 function createTestApp(opts?: {
   user?: { id: string; email: string; name: string; emailVerified: boolean; firebaseUid?: string | null; avatarUrl?: string | null; telegramChatId?: string | null };
@@ -369,7 +380,7 @@ describe('authRoutes demo removal & security hardening', () => {
       },
       baseEnv,
     );
-    expect(replay.status).toBe(400);
+    expect(replay.status).toBe(409);
   });
 
   it('rejects invite acceptance when email does not match authenticated user', async () => {
@@ -518,5 +529,96 @@ describe('authRoutes demo removal & security hardening', () => {
     );
     expect(res.status).toBe(409);
     expect(mockStore.orgMemberships[0]?.role).toBe('employee');
+  });
+
+  it('normalizes quoted and escaped FIREBASE_PRIVATE_KEY PEM strings', () => {
+    const raw = '"-----BEGIN PRIVATE KEY-----\\nABC123\\r\\nDEF456\\n-----END PRIVATE KEY-----\\n"';
+    expect(normalizePrivateKeyPem(raw)).toBe(
+      '-----BEGIN PRIVATE KEY-----\nABC123\nDEF456\n-----END PRIVATE KEY-----\n',
+    );
+  });
+
+  it('returns 409 OTP_ALREADY_USED instead of falling back to an older expired row', async () => {
+    const email = 'retry@example.com';
+    const code = '112233';
+    const codeHash = await hashOtp(email, code, baseEnv.OTP_PEPPER ?? '');
+    mockStore.emailOtpCodes.push(
+      {
+        id: 'otp_old',
+        email,
+        codeHash,
+        attempts: 0,
+        maxAttempts: 5,
+        expiresAt: new Date(Date.now() - 3300_000).toISOString(),
+        consumedAt: null,
+        ipAddress: '127.0.0.1',
+        createdAt: new Date(Date.now() - 3600_000).toISOString(),
+      },
+      {
+        id: 'otp_latest',
+        email,
+        codeHash,
+        attempts: 0,
+        maxAttempts: 5,
+        expiresAt: new Date(Date.now() + 300_000).toISOString(),
+        consumedAt: new Date().toISOString(),
+        ipAddress: '127.0.0.1',
+        createdAt: new Date().toISOString(),
+      },
+    );
+
+    const app = createTestApp();
+    const res = await app.request(
+      '/auth/otp/verify',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email, code }),
+      },
+      baseEnv,
+    );
+    expect(res.status).toBe(409);
+    const json = (await res.json()) as { error: { code: string } };
+    expect(json.error.code).toBe('OTP_ALREADY_USED');
+  });
+
+  it('returns 503 AUTH_SIGNING_FAILED without consuming OTP if private key is invalid', async () => {
+    const email = 'signfail@example.com';
+    const code = '445566';
+    const codeHash = await hashOtp(email, code, baseEnv.OTP_PEPPER ?? '');
+    mockStore.emailOtpCodes.push({
+      id: 'otp_valid',
+      email,
+      codeHash,
+      attempts: 0,
+      maxAttempts: 5,
+      expiresAt: new Date(Date.now() + 300_000).toISOString(),
+      consumedAt: null,
+      ipAddress: '127.0.0.1',
+      createdAt: new Date().toISOString(),
+    });
+
+    const app = createTestApp();
+    vi.mocked(signFirebaseCustomToken).mockRejectedValueOnce(new Error('Invalid PKCS#8 input'));
+    const errSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const res = await app.request(
+      '/auth/otp/verify',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email, code }),
+      },
+      {
+        ...baseEnv,
+        FIREBASE_CLIENT_EMAIL: 'svc@example.iam.gserviceaccount.com',
+        FIREBASE_PRIVATE_KEY: 'not-a-valid-pem-key',
+      },
+    );
+    errSpy.mockRestore();
+
+    expect(res.status).toBe(503);
+    const json = (await res.json()) as { error: { code: string } };
+    expect(json.error.code).toBe('AUTH_SIGNING_FAILED');
+    expect(mockStore.emailOtpCodes[0]?.consumedAt).toBeNull();
   });
 });

@@ -1,5 +1,5 @@
 import { Hono } from 'hono';
-import { eq, and, desc, isNull } from 'drizzle-orm';
+import { eq, and, desc, isNull, ne } from 'drizzle-orm';
 import {
   acceptInviteSchema,
   createOrgSchema,
@@ -164,8 +164,21 @@ authRoutes.post('/otp/request', async (c) => {
     );
   }
 
+  // Invalidate any older unconsumed codes for this email once the new email succeeds
+  await db
+    .update(schema.emailOtpCodes)
+    .set({ consumedAt: nowIso() })
+    .where(
+      and(
+        eq(schema.emailOtpCodes.email, email),
+        isNull(schema.emailOtpCodes.consumedAt),
+        ne(schema.emailOtpCodes.id, otpId),
+      ),
+    );
+
   return ok(c, {
     sent: true,
+    expiresAt,
     expiresInSeconds: OTP_POLICY.EXPIRY_SECONDS,
     resendCooldownSeconds: OTP_POLICY.RESEND_COOLDOWN_SECONDS,
   });
@@ -183,15 +196,26 @@ authRoutes.post('/otp/verify', async (c) => {
   const code = parsed.data.code;
   const db = getDb(c.env.DB);
 
+  // Inspect the LATEST code for this email (including consumed ones)
+  // so a double-submit or retry NEVER falls back to an older expired row.
   const otpRow = await db
     .select()
     .from(schema.emailOtpCodes)
-    .where(and(eq(schema.emailOtpCodes.email, email), isNull(schema.emailOtpCodes.consumedAt)))
+    .where(eq(schema.emailOtpCodes.email, email))
     .orderBy(desc(schema.emailOtpCodes.createdAt))
     .get();
 
   if (!otpRow) {
     return fail(c, 'OTP_NOT_FOUND', 'No active verification code found. Request a new one.', 400);
+  }
+
+  if (otpRow.consumedAt) {
+    return fail(
+      c,
+      'OTP_ALREADY_USED',
+      'This verification code has already been used or replaced. Please request a new code.',
+      409,
+    );
   }
 
   if (new Date(otpRow.expiresAt).getTime() < Date.now()) {
@@ -212,6 +236,29 @@ authRoutes.post('/otp/verify', async (c) => {
     return fail(c, 'OTP_INVALID', `Incorrect code. ${left} attempt(s) remaining.`, 400);
   }
 
+  // Look up existing user and sign Firebase custom token BEFORE consuming the OTP
+  // so a token-signing error never burns a valid user code.
+  const existingUser = await db.select().from(schema.users).where(eq(schema.users.email, email)).get();
+  const pendingUserId = existingUser?.id ?? generateId('usr');
+  const uid = existingUser?.firebaseUid ?? pendingUserId;
+
+  let customToken: string | null = null;
+  try {
+    customToken = await signFirebaseCustomToken(c.env, uid, {
+      email,
+      email_verified: true,
+    });
+  } catch (err) {
+    const safeMsg = (err instanceof Error ? err.message : String(err)).slice(0, 120);
+    console.error(`[Auth:otp_verify] Failed to sign Firebase custom token: ${safeMsg}`);
+    return fail(
+      c,
+      'AUTH_SIGNING_FAILED',
+      'Could not complete sign-in right now (token signing error). Please try again or sign in with Google.',
+      503,
+    );
+  }
+
   // Single-use atomic consumption
   const claimedOtp = await db
     .update(schema.emailOtpCodes)
@@ -224,29 +271,25 @@ authRoutes.post('/otp/verify', async (c) => {
     return fail(c, 'OTP_ALREADY_USED', 'Verification code has already been used.', 409);
   }
 
-  // Find or create user (link by verified email)
-  let userRow = await db.select().from(schema.users).where(eq(schema.users.email, email)).get();
+  // Create or verify user record
+  let userRow = existingUser;
   if (!userRow) {
-    const id = generateId('usr');
     const ts = nowIso();
     await db.insert(schema.users).values({
-      id,
+      id: pendingUserId,
       email,
       emailVerified: true,
       name: parsed.data.name ?? email.split('@')[0] ?? 'User',
       createdAt: ts,
       updatedAt: ts,
     });
-    userRow = await db.select().from(schema.users).where(eq(schema.users.id, id)).get();
+    userRow = await db.select().from(schema.users).where(eq(schema.users.id, pendingUserId)).get();
   } else if (!userRow.emailVerified) {
     await db
       .update(schema.users)
       .set({ emailVerified: true, updatedAt: nowIso() })
       .where(eq(schema.users.id, userRow.id));
   }
-
-  const uid = userRow!.firebaseUid ?? userRow!.id;
-  const customToken = await signFirebaseCustomToken(c.env, uid, { email });
 
   return ok(c, {
     user: {

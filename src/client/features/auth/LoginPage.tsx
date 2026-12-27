@@ -1,18 +1,25 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { toast } from 'sonner';
-import { KeyRound, Mail, ShieldCheck, Sparkles } from 'lucide-react';
+import { Clock, KeyRound, Mail, RotateCw, ShieldCheck, Sparkles } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input, Label } from '@/components/ui/input';
 import { Badge } from '@/components/ui/badge';
 import { useAuth } from '@/app/AuthProvider';
-import { api } from '@/lib/api';
+import { api, ApiClientError } from '@/lib/api';
 import {
   isFirebaseConfigured,
   signInWithFirebaseCustomToken,
   signInWithGoogleFirebase,
 } from '@/lib/firebase';
+
+function formatMmSs(totalSeconds: number): string {
+  const s = Math.max(0, Math.floor(totalSeconds));
+  const m = Math.floor(s / 60);
+  const rem = s % 60;
+  return `${String(m).padStart(2, '0')}:${String(rem).padStart(2, '0')}`;
+}
 
 export function LoginPage() {
   const { loginWithToken } = useAuth();
@@ -22,6 +29,22 @@ export function LoginPage() {
   const [otpSent, setOtpSent] = useState(false);
   const [code, setCode] = useState('');
   const [busy, setBusy] = useState(false);
+  const [otpError, setOtpError] = useState<string | null>(null);
+  const [expiresAtMs, setExpiresAtMs] = useState<number | null>(null);
+  const [resendAvailableAtMs, setResendAvailableAtMs] = useState<number | null>(null);
+  const [nowMs, setNowMs] = useState(() => Date.now());
+
+  useEffect(() => {
+    if (!otpSent) return;
+    const id = window.setInterval(() => setNowMs(Date.now()), 1000);
+    return () => window.clearInterval(id);
+  }, [otpSent]);
+
+  const expirySecondsLeft = expiresAtMs ? Math.max(0, Math.ceil((expiresAtMs - nowMs) / 1000)) : 0;
+  const resendSecondsLeft = resendAvailableAtMs
+    ? Math.max(0, Math.ceil((resendAvailableAtMs - nowMs) / 1000))
+    : 0;
+  const isCodeExpired = otpSent && expiresAtMs !== null && expirySecondsLeft <= 0;
 
   async function handleGoogleLogin() {
     setBusy(true);
@@ -37,26 +60,63 @@ export function LoginPage() {
     }
   }
 
-  async function handleRequestOtp(e: React.FormEvent) {
-    e.preventDefault();
-    if (!email.trim()) return;
+  async function requestOtp(isResend: boolean) {
+    if (!email.trim() || busy) return;
     setBusy(true);
+    setOtpError(null);
     try {
-      await api.post<{ sent: boolean }>('/auth/otp/request', {
+      const res = await api.post<{
+        sent: boolean;
+        expiresAt?: string;
+        expiresInSeconds?: number;
+        resendCooldownSeconds?: number;
+      }>('/auth/otp/request', {
         email: email.trim(),
       });
+      const now = Date.now();
+      const expMs = res.expiresAt
+        ? new Date(res.expiresAt).getTime()
+        : now + (res.expiresInSeconds ?? 300) * 1000;
+      const cooldownSec = res.resendCooldownSeconds ?? 60;
+      setNowMs(now);
+      setExpiresAtMs(expMs);
+      setResendAvailableAtMs(now + cooldownSec * 1000);
+      setCode('');
       setOtpSent(true);
-      toast.success('6-digit verification code sent to your email');
+      toast.success(
+        isResend
+          ? 'A new 6-digit verification code has been sent'
+          : '6-digit verification code sent to your email',
+      );
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : 'Failed to send code');
+      if (err instanceof ApiClientError && err.code === 'COOLDOWN') {
+        const wait =
+          typeof (err.details as { retryAfterSeconds?: unknown } | undefined)?.retryAfterSeconds ===
+          'number'
+            ? (err.details as { retryAfterSeconds: number }).retryAfterSeconds
+            : 60;
+        const now = Date.now();
+        setNowMs(now);
+        setResendAvailableAtMs(now + wait * 1000);
+      }
+      const msg = err instanceof Error ? err.message : 'Failed to send code';
+      setOtpError(msg);
+      toast.error(msg);
     } finally {
       setBusy(false);
     }
   }
 
+  async function handleRequestOtp(e: React.FormEvent) {
+    e.preventDefault();
+    await requestOtp(false);
+  }
+
   async function handleVerifyOtp(e: React.FormEvent) {
     e.preventDefault();
+    if (busy || code.length !== 6 || isCodeExpired) return;
     setBusy(true);
+    setOtpError(null);
     try {
       const res = await api.post<{
         customToken: string | null;
@@ -71,7 +131,13 @@ export function LoginPage() {
       toast.success('Verified and signed in');
       navigate('/dashboard');
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : 'Verification failed');
+      if (err instanceof ApiClientError) {
+        if (err.code === 'OTP_EXPIRED') setExpiresAtMs(Date.now());
+        if (err.code === 'OTP_ALREADY_USED') setCode('');
+      }
+      const msg = err instanceof Error ? err.message : 'Verification failed';
+      setOtpError(msg);
+      toast.error(msg);
     } finally {
       setBusy(false);
     }
@@ -193,7 +259,25 @@ export function LoginPage() {
               ) : (
                 <form onSubmit={(e) => void handleVerifyOtp(e)} className="space-y-3">
                   <div className="space-y-1.5">
-                    <Label htmlFor="otp">Enter 6-digit code sent to {email}</Label>
+                    <div className="flex items-center justify-between gap-2">
+                      <Label htmlFor="otp">Enter 6-digit code sent to {email}</Label>
+                      {expiresAtMs !== null && (
+                        <span
+                          className={`inline-flex items-center gap-1 text-[11px] font-medium tabular-nums shrink-0 ${
+                            isCodeExpired
+                              ? 'text-rose-600 dark:text-rose-400'
+                              : expirySecondsLeft <= 60
+                                ? 'text-amber-600 dark:text-amber-400'
+                                : 'text-muted'
+                          }`}
+                        >
+                          <Clock className="h-3 w-3" />
+                          {isCodeExpired
+                            ? 'Expired'
+                            : `Expires in ${formatMmSs(expirySecondsLeft)}`}
+                        </span>
+                      )}
+                    </div>
                     <Input
                       id="otp"
                       inputMode="numeric"
@@ -201,17 +285,57 @@ export function LoginPage() {
                       placeholder="123456"
                       className="font-mono tracking-widest text-center text-base"
                       value={code}
-                      onChange={(e) => setCode(e.target.value.replace(/\D/g, ''))}
+                      onChange={(e) => {
+                        setCode(e.target.value.replace(/\D/g, ''));
+                        if (otpError) setOtpError(null);
+                      }}
+                      disabled={busy || isCodeExpired}
                       required
                     />
                   </div>
+                  {otpError && (
+                    <p
+                      role="alert"
+                      className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-700 dark:border-rose-900/60 dark:bg-rose-950/40 dark:text-rose-300"
+                    >
+                      {otpError}
+                    </p>
+                  )}
                   <div className="flex gap-2">
-                    <Button type="button" variant="outline" onClick={() => setOtpSent(false)}>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      disabled={busy}
+                      onClick={() => {
+                        setOtpSent(false);
+                        setCode('');
+                        setOtpError(null);
+                        setExpiresAtMs(null);
+                        setResendAvailableAtMs(null);
+                      }}
+                    >
                       Change email
                     </Button>
-                    <Button type="submit" className="flex-1" disabled={busy || code.length !== 6}>
+                    <Button
+                      type="submit"
+                      className="flex-1"
+                      disabled={busy || code.length !== 6 || isCodeExpired}
+                    >
                       <KeyRound className="h-4 w-4" />
                       Verify &amp; Sign in
+                    </Button>
+                  </div>
+                  <div className="flex items-center justify-between pt-1 text-xs">
+                    <span className="text-muted">Didn&apos;t receive the code?</span>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      disabled={busy || resendSecondsLeft > 0}
+                      onClick={() => void requestOtp(true)}
+                    >
+                      <RotateCw className="h-3.5 w-3.5" />
+                      {resendSecondsLeft > 0 ? `Resend code (${resendSecondsLeft}s)` : 'Resend code'}
                     </Button>
                   </div>
                 </form>

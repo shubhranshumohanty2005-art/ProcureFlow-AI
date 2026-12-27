@@ -35,6 +35,17 @@ export async function verifyFirebaseIdToken(
   };
 }
 
+export function normalizePrivateKeyPem(rawKey: string): string {
+  let pem = rawKey.trim();
+  if (
+    (pem.startsWith('"') && pem.endsWith('"')) ||
+    (pem.startsWith("'") && pem.endsWith("'"))
+  ) {
+    pem = pem.slice(1, -1).trim();
+  }
+  return pem.replace(/\\r\\n/g, '\n').replace(/\\n/g, '\n').replace(/\r\n/g, '\n');
+}
+
 /**
  * Signs a Firebase Custom Token on Cloudflare Workers using Web Crypto via `jose`.
  * The client passes the returned string directly to `signInWithCustomToken(auth, token)`.
@@ -44,14 +55,14 @@ export async function signFirebaseCustomToken(
   uid: string,
   claims?: Record<string, unknown>,
 ): Promise<string | null> {
-  const clientEmail = env.FIREBASE_CLIENT_EMAIL;
+  const clientEmail = env.FIREBASE_CLIENT_EMAIL?.trim().replace(/^["']|["']$/g, '');
   const rawKey = env.FIREBASE_PRIVATE_KEY;
 
   if (!clientEmail || !rawKey || rawKey.includes('REPLACE_WITH_KEY')) {
     return null;
   }
 
-  const normalizedPem = rawKey.replace(/\\n/g, '\n');
+  const normalizedPem = normalizePrivateKeyPem(rawKey);
   const privateKey = await importPKCS8(normalizedPem, 'RS256');
   const now = Math.floor(Date.now() / 1000);
 
