@@ -55,9 +55,11 @@ authRoutes.get('/me', requireAuth, async (c) => {
     ? memberships.find((m) => m.id === tenant.orgId) ?? memberships[0] ?? null
     : memberships[0] ?? null;
 
+  const isOwner = isDesignatedAdminEmail(c.env, user.email, user.emailVerified);
   return ok(c, {
     ...user,
-    canCreateOrg: isDesignatedAdminEmail(c.env, user.email, user.emailVerified),
+    canCreateOrg: isOwner,
+    canManageAdmins: isOwner,
     memberships,
     activeOrg,
   });
@@ -427,13 +429,29 @@ authRoutes.post('/onboarding/invite/accept', requireAuth, async (c) => {
       403,
     );
   }
-  if (invite.role === 'admin' && !isDesignatedAdminEmail(c.env, user.email, user.emailVerified)) {
-    return fail(
-      c,
-      'ADMIN_EMAIL_RESTRICTED',
-      'Only the designated administrator may accept an admin role invite.',
-      403,
-    );
+  if (invite.role === 'admin') {
+    const acceptorIsOwner = isDesignatedAdminEmail(c.env, user.email, user.emailVerified);
+    let inviterIsOwner = false;
+    if (!acceptorIsOwner && invite.invitedBy) {
+      const inviter = await db
+        .select({ email: schema.users.email, emailVerified: schema.users.emailVerified })
+        .from(schema.users)
+        .where(eq(schema.users.id, invite.invitedBy))
+        .get();
+      inviterIsOwner = isDesignatedAdminEmail(
+        c.env,
+        inviter?.email,
+        Boolean(inviter?.emailVerified),
+      );
+    }
+    if (!acceptorIsOwner && !inviterIsOwner) {
+      return fail(
+        c,
+        'ADMIN_EMAIL_RESTRICTED',
+        'Only the designated administrator may issue or accept an admin role invite.',
+        403,
+      );
+    }
   }
 
   const existingMembership = await db

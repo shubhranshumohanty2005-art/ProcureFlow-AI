@@ -24,33 +24,15 @@ export function isDesignatedAdminEmail(
 }
 
 /**
- * Used when checking invite target emails before a user signs in.
- * Fails closed in production if ADMIN_EMAIL is missing.
- */
-export function canEmailReceiveAdminRole(
-  env: Pick<Env, 'ADMIN_EMAIL' | 'ENVIRONMENT'>,
-  email: string | null | undefined,
-): boolean {
-  const adminEmail = getConfiguredAdminEmail(env);
-  if (!adminEmail) {
-    return env.ENVIRONMENT !== 'production';
-  }
-  if (!email) return false;
-  return email.trim().toLowerCase() === adminEmail;
-}
-
-/**
- * Defense-in-depth: even if a legacy or tampered DB membership row says `admin`,
- * only the verified ADMIN_EMAIL may act with the `admin` role on the server.
+ * Resolves the effective server-side role for a membership row.
+ * Admin assignments themselves are strictly gated to the verified ADMIN_EMAIL
+ * (only the designated owner may invite, promote, demote, or remove admins).
  */
 export function resolveEffectiveRole(
-  env: Pick<Env, 'ADMIN_EMAIL' | 'ENVIRONMENT'>,
+  _env: Pick<Env, 'ADMIN_EMAIL' | 'ENVIRONMENT'>,
   storedRole: Role,
-  email: string | null | undefined,
-  emailVerified: boolean,
+  _email: string | null | undefined,
+  _emailVerified: boolean,
 ): Role {
-  if (storedRole === 'admin' && !isDesignatedAdminEmail(env, email, emailVerified)) {
-    return 'employee';
-  }
   return storedRole;
 }

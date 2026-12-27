@@ -39,6 +39,7 @@ export interface AuthUser {
   avatarUrl: string | null;
   emailVerified: boolean;
   canCreateOrg?: boolean;
+  canManageAdmins?: boolean;
   telegramChatId: string | null;
   memberships: OrgSummary[];
   activeOrg: OrgSummary | null;

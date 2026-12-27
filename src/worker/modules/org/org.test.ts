@@ -242,29 +242,36 @@ describe('org routes — departments CRUD, RBAC, members, invites & audit logs',
     const users = seedOrgs(sqlite);
     const app = makeApp(users);
     const env = makeEnv(d1);
+    const ownerEnv: Env = { ...env, ADMIN_EMAIL: 'admin@a.test' };
 
     // Vendor blocked from reading staff directory
     expect((await app.request('/org/members', { headers: { 'x-user': 'venA' } }, env)).status).toBe(403);
 
-    // Cannot demote or remove last admin
+    // Owner cannot demote or remove last active admin (409)
     expect(
       (
         await app.request(
           '/org/members/m_admin_a',
           { method: 'PATCH', headers: { 'content-type': 'application/json', 'x-user': 'adminA' }, body: JSON.stringify({ role: 'manager' }) },
-          env,
+          ownerEnv,
         )
       ).status,
     ).toBe(409);
-    expect((await app.request('/org/members/m_admin_a', { method: 'DELETE', headers: { 'x-user': 'adminA' } }, env)).status).toBe(409);
+    expect((await app.request('/org/members/m_admin_a', { method: 'DELETE', headers: { 'x-user': 'adminA' } }, ownerEnv)).status).toBe(409);
 
-    // Cannot escalate vendor membership to admin (403) or other internal role (400)
+    // Cannot escalate vendor membership to admin (403 fail-closed without ADMIN_EMAIL; 400 for owner) or other internal role (400)
     const escAdminRes = await app.request(
       '/org/members/m_ven_a',
       { method: 'PATCH', headers: { 'content-type': 'application/json', 'x-user': 'adminA' }, body: JSON.stringify({ role: 'admin' }) },
       env,
     );
     expect(escAdminRes.status).toBe(403);
+    const escAdminOwnerRes = await app.request(
+      '/org/members/m_ven_a',
+      { method: 'PATCH', headers: { 'content-type': 'application/json', 'x-user': 'adminA' }, body: JSON.stringify({ role: 'admin' }) },
+      ownerEnv,
+    );
+    expect(escAdminOwnerRes.status).toBe(400);
     const escRes = await app.request(
       '/org/members/m_ven_a',
       { method: 'PATCH', headers: { 'content-type': 'application/json', 'x-user': 'adminA' }, body: JSON.stringify({ role: 'manager' }) },
@@ -310,13 +317,13 @@ describe('org routes — departments CRUD, RBAC, members, invites & audit logs',
       ).status,
     ).toBe(200);
 
-    // Last active admin still cannot be demoted
+    // Last active admin still cannot be demoted (by owner)
     expect(
       (
         await app.request(
           '/org/members/m_admin_a',
           { method: 'PATCH', headers: { 'content-type': 'application/json', 'x-user': 'adminA' }, body: JSON.stringify({ role: 'manager' }) },
-          env,
+          ownerEnv,
         )
       ).status,
     ).toBe(409);
@@ -445,27 +452,39 @@ describe('org routes — departments CRUD, RBAC, members, invites & audit logs',
     expect(searchRes.map((r) => r.id)).toEqual(['aud_a_2']);
   });
 
-  it('blocks inviting or promoting any non-ADMIN_EMAIL user to admin role', async () => {
+  it('allows only verified ADMIN_EMAIL to invite, promote, demote, remove, or revoke admin role', async () => {
     const { d1, sqlite } = createTestD1();
     const users = seedOrgs(sqlite);
-    const app = makeApp(users);
-    const env: Env = { ...makeEnv(d1), ADMIN_EMAIL: 'admin-a@acme.test' };
+    const app = makeApp({
+      ...users,
+      // A promoted co-admin who is NOT the designated ADMIN_EMAIL
+      coAdminA: {
+        userId: 'u_emp_a',
+        email: 'emp@a.test',
+        name: 'Employee A',
+        orgId: 'org_a',
+        orgName: 'Alpha',
+        role: 'admin' as Role,
+      },
+    });
+    const env: Env = { ...makeEnv(d1), ADMIN_EMAIL: 'admin@a.test' };
 
-    const invRes = await app.request(
+    // 1) Owner (verified ADMIN_EMAIL) CAN invite a teammate as admin
+    const ownerInvRes = await app.request(
       '/org/invites',
       {
         method: 'POST',
         headers: { 'x-user': 'adminA', 'content-type': 'application/json' },
-        body: JSON.stringify({ email: 'sneaky@acme.test', role: 'admin' }),
+        body: JSON.stringify({ email: 'co-admin@acme.test', role: 'admin' }),
       },
       env,
     );
-    expect(invRes.status).toBe(403);
-    expect(((await invRes.json()) as { error: { code: string } }).error.code).toBe(
-      'ADMIN_EMAIL_RESTRICTED',
-    );
+    expect(ownerInvRes.status).toBe(201);
+    const ownerInvBody = (await ownerInvRes.json()) as { data: { id: string; role: string } };
+    expect(ownerInvBody.data.role).toBe('admin');
 
-    const promoteRes = await app.request(
+    // 2) Owner CAN promote an employee to admin
+    const ownerPromoteRes = await app.request(
       '/org/members/m_emp_a',
       {
         method: 'PATCH',
@@ -474,12 +493,91 @@ describe('org routes — departments CRUD, RBAC, members, invites & audit logs',
       },
       env,
     );
-    expect(promoteRes.status).toBe(403);
-    expect(((await promoteRes.json()) as { error: { code: string } }).error.code).toBe(
+    expect(ownerPromoteRes.status).toBe(200);
+
+    // 3) Co-admin (NOT ADMIN_EMAIL) CANNOT invite anyone as admin
+    const coInvRes = await app.request(
+      '/org/invites',
+      {
+        method: 'POST',
+        headers: { 'x-user': 'coAdminA', 'content-type': 'application/json' },
+        body: JSON.stringify({ email: 'sneaky@acme.test', role: 'admin' }),
+      },
+      env,
+    );
+    expect(coInvRes.status).toBe(403);
+    expect(((await coInvRes.json()) as { error: { code: string } }).error.code).toBe(
       'ADMIN_EMAIL_RESTRICTED',
     );
 
-    // Last active admin still protected
+    // 4) Co-admin CANNOT revoke an admin invite
+    const coRevokeRes = await app.request(
+      `/org/invites/${ownerInvBody.data.id}`,
+      {
+        method: 'DELETE',
+        headers: { 'x-user': 'coAdminA' },
+      },
+      env,
+    );
+    expect(coRevokeRes.status).toBe(403);
+
+    // 5) Co-admin CANNOT promote another member to admin
+    const coPromoteRes = await app.request(
+      '/org/members/m_mgr_a',
+      {
+        method: 'PATCH',
+        headers: { 'x-user': 'coAdminA', 'content-type': 'application/json' },
+        body: JSON.stringify({ role: 'admin' }),
+      },
+      env,
+    );
+    expect(coPromoteRes.status).toBe(403);
+
+    // 6) Co-admin CANNOT demote or remove the owner admin
+    const coDemoteOwner = await app.request(
+      '/org/members/m_admin_a',
+      {
+        method: 'PATCH',
+        headers: { 'x-user': 'coAdminA', 'content-type': 'application/json' },
+        body: JSON.stringify({ role: 'manager' }),
+      },
+      env,
+    );
+    expect(coDemoteOwner.status).toBe(403);
+
+    const coRemoveOwner = await app.request(
+      '/org/members/m_admin_a',
+      {
+        method: 'DELETE',
+        headers: { 'x-user': 'coAdminA' },
+      },
+      env,
+    );
+    expect(coRemoveOwner.status).toBe(403);
+
+    // 7) Owner CAN demote the co-admin back to employee, and revoke the admin invite
+    const ownerDemoteCo = await app.request(
+      '/org/members/m_emp_a',
+      {
+        method: 'PATCH',
+        headers: { 'x-user': 'adminA', 'content-type': 'application/json' },
+        body: JSON.stringify({ role: 'employee' }),
+      },
+      env,
+    );
+    expect(ownerDemoteCo.status).toBe(200);
+
+    const ownerRevokeRes = await app.request(
+      `/org/invites/${ownerInvBody.data.id}`,
+      {
+        method: 'DELETE',
+        headers: { 'x-user': 'adminA' },
+      },
+      env,
+    );
+    expect(ownerRevokeRes.status).toBe(200);
+
+    // 8) Last active admin still protected
     const demoteSelf = await app.request(
       '/org/members/m_admin_a',
       {
@@ -490,5 +588,18 @@ describe('org routes — departments CRUD, RBAC, members, invites & audit logs',
       env,
     );
     expect(demoteSelf.status).toBe(409);
+
+    // 9) Production without ADMIN_EMAIL fails closed
+    const noAdminEnv: Env = makeEnv(d1);
+    const failClosedInv = await app.request(
+      '/org/invites',
+      {
+        method: 'POST',
+        headers: { 'x-user': 'adminA', 'content-type': 'application/json' },
+        body: JSON.stringify({ email: 'anyone@acme.test', role: 'admin' }),
+      },
+      noAdminEnv,
+    );
+    expect(failClosedInv.status).toBe(403);
   });
 });

@@ -65,12 +65,15 @@ interface InviteCreateResponse {
   emailWarning?: string;
 }
 
+const INTERNAL_ROLES = ROLES.filter((r) => r !== 'vendor');
 const NON_ADMIN_INTERNAL_ROLES = ROLES.filter((r) => r !== 'vendor' && r !== 'admin');
 
 export function SettingsPage() {
   const { user, switchOrg } = useAuth();
   const qc = useQueryClient();
   const isAdmin = user?.activeOrg?.role === 'admin';
+  const canManageAdmins = Boolean(user?.canManageAdmins);
+  const assignableRoles = canManageAdmins ? INTERNAL_ROLES : NON_ADMIN_INTERNAL_ROLES;
 
   const [inviteEmail, setInviteEmail] = useState('');
   const [inviteRole, setInviteRole] = useState<Role>('employee');
@@ -503,7 +506,7 @@ export function SettingsPage() {
                   disabled={!isAdmin}
                   className="flex h-9 w-full rounded-lg border border-border bg-surface px-3 text-sm text-foreground"
                 >
-                  {NON_ADMIN_INTERNAL_ROLES.map((r) => (
+                  {assignableRoles.map((r) => (
                     <option key={r} value={r}>
                       {ROLE_LABELS[r]}
                     </option>
@@ -645,7 +648,15 @@ export function SettingsPage() {
                             <Button
                               variant="ghost"
                               size="sm"
-                              disabled={revokeInviteMut.isPending}
+                              disabled={
+                                revokeInviteMut.isPending ||
+                                (inv.role === 'admin' && !canManageAdmins)
+                              }
+                              title={
+                                inv.role === 'admin' && !canManageAdmins
+                                  ? 'Only the designated administrator can revoke an admin invite'
+                                  : undefined
+                              }
                               onClick={() => revokeInviteMut.mutate(inv.id)}
                               className="text-rose-600 hover:text-rose-700"
                             >
@@ -704,7 +715,7 @@ export function SettingsPage() {
                         <div className="text-[11px] text-muted">{m.email}</div>
                       </td>
                       <td className="px-4 py-3">
-                        {isAdmin && !isVendor && m.role !== 'admin' ? (
+                        {isAdmin && !isVendor && !isLastAdmin && (canManageAdmins || m.role !== 'admin') ? (
                           <select
                             aria-label={`Role for ${m.name}`}
                             value={m.role}
@@ -718,7 +729,7 @@ export function SettingsPage() {
                             }
                             className="h-8 rounded-md border border-border bg-surface px-2 text-xs text-foreground disabled:opacity-60"
                           >
-                            {NON_ADMIN_INTERNAL_ROLES.map((r) => (
+                            {assignableRoles.map((r) => (
                               <option key={r} value={r}>
                                 {ROLE_LABELS[r]}
                               </option>
@@ -768,11 +779,17 @@ export function SettingsPage() {
                             variant="ghost"
                             size="icon-sm"
                             aria-label={`Remove ${m.name}`}
-                            disabled={removeMemberMut.isPending || isLastAdmin}
+                            disabled={
+                              removeMemberMut.isPending ||
+                              isLastAdmin ||
+                              (m.role === 'admin' && !canManageAdmins)
+                            }
                             title={
                               isLastAdmin
                                 ? 'Cannot remove the last active admin'
-                                : 'Remove member'
+                                : m.role === 'admin' && !canManageAdmins
+                                  ? 'Only the designated administrator can remove an admin'
+                                  : 'Remove member'
                             }
                             onClick={() => removeMemberMut.mutate(m.membershipId)}
                           >

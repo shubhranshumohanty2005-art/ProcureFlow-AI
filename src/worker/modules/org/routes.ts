@@ -7,7 +7,7 @@ import { AUDIT_ACTIONS } from '@shared/events.ts';
 import type { AppEnv } from '../../env.ts';
 import { getDb, schema } from '../../db/client.ts';
 import { fail, generateId, nowIso, ok } from '../../lib/http.ts';
-import { canEmailReceiveAdminRole, isDesignatedAdminEmail } from '../../lib/admin-guard.ts';
+import { isDesignatedAdminEmail } from '../../lib/admin-guard.ts';
 import { generateOpaqueToken, sha256Hex } from '../../lib/crypto.ts';
 import { requireRoles, requireTenant } from '../../middleware/rbac.ts';
 import { logAudit } from '../../services/audit.ts';
@@ -300,15 +300,17 @@ orgRoutes.patch('/members/:membershipId', requireRoles('admin'), async (c) => {
     .where(eq(schema.users.id, target.userId))
     .get();
 
-  // Only the designated verified ADMIN_EMAIL may hold or be promoted to admin
+  // Only the designated verified ADMIN_EMAIL may grant or revoke the admin role
   if (
-    nextRole === 'admin' &&
-    !isDesignatedAdminEmail(c.env, targetUser?.email, Boolean(targetUser?.emailVerified))
+    parsed.data.role !== undefined &&
+    parsed.data.role !== target.role &&
+    (nextRole === 'admin' || target.role === 'admin') &&
+    !isDesignatedAdminEmail(c.env, user.email, user.emailVerified)
   ) {
     return fail(
       c,
       'ADMIN_EMAIL_RESTRICTED',
-      'Only the designated administrator may hold the admin role.',
+      'Only the designated administrator may assign or revoke the admin role.',
       403,
     );
   }
@@ -422,6 +424,18 @@ orgRoutes.delete('/members/:membershipId', requireRoles('admin'), async (c) => {
     return fail(c, 'NOT_FOUND', 'Member not found', 404);
   }
 
+  if (
+    target.role === 'admin' &&
+    !isDesignatedAdminEmail(c.env, user.email, user.emailVerified)
+  ) {
+    return fail(
+      c,
+      'ADMIN_EMAIL_RESTRICTED',
+      'Only the designated administrator may remove an admin member.',
+      403,
+    );
+  }
+
   if (target.role === 'admin' && target.status === 'active') {
     const adminCountRow = await db
       .select({ count: sql<number>`count(*)` })
@@ -515,12 +529,15 @@ orgRoutes.post('/invites', requireRoles('admin'), async (c) => {
   const db = getDb(c.env.DB);
   const normalizedEmail = parsed.data.email.toLowerCase();
 
-  // Only the designated ADMIN_EMAIL may ever be invited with the admin role
-  if (parsed.data.role === 'admin' && !canEmailReceiveAdminRole(c.env, normalizedEmail)) {
+  // Only the designated verified ADMIN_EMAIL may invite someone with the admin role
+  if (
+    parsed.data.role === 'admin' &&
+    !isDesignatedAdminEmail(c.env, user.email, user.emailVerified)
+  ) {
     return fail(
       c,
       'ADMIN_EMAIL_RESTRICTED',
-      'Only the designated administrator may be invited with the admin role.',
+      'Only the designated administrator may invite someone with the admin role.',
       403,
     );
   }
@@ -636,6 +653,18 @@ orgRoutes.delete('/invites/:id', requireRoles('admin'), async (c) => {
     .get();
   if (!existing) {
     return fail(c, 'NOT_FOUND', 'Pending invite not found', 404);
+  }
+
+  if (
+    existing.role === 'admin' &&
+    !isDesignatedAdminEmail(c.env, user.email, user.emailVerified)
+  ) {
+    return fail(
+      c,
+      'ADMIN_EMAIL_RESTRICTED',
+      'Only the designated administrator may revoke an admin invite.',
+      403,
+    );
   }
 
   await db
