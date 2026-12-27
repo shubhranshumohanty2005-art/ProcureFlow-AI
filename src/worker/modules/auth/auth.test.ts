@@ -252,7 +252,6 @@ import { authRoutes } from './routes.ts';
 function createTestApp(opts?: {
   user?: { id: string; email: string; name: string; emailVerified: boolean; firebaseUid?: string | null; avatarUrl?: string | null; telegramChatId?: string | null };
   tenant?: { orgId: string; orgName: string; orgSlug: string; role: 'admin' | 'employee' | 'manager' | 'finance' | 'warehouse' | 'vendor'; departmentId: string | null; vendorId: string | null };
-  isDemoAuth?: boolean;
 }) {
   const app = new Hono<AppEnv>();
   app.use('*', async (c, next) => {
@@ -266,7 +265,6 @@ function createTestApp(opts?: {
         }
       : null);
     c.set('tenant', opts?.tenant ?? null);
-    c.set('isDemoAuth', opts?.isDemoAuth ?? false);
     await next();
   });
   app.route('/auth', authRoutes);
@@ -278,7 +276,6 @@ const baseEnv: Env = {
   AI: {} as Ai,
   ENVIRONMENT: 'development',
   APP_URL: 'http://localhost:5173',
-  DEMO_MODE: 'true',
   OTP_PEPPER: 'test-pepper',
   AI_MODEL_PRIMARY: '@cf/meta/llama-3.3-70b-instruct-fp8-fast',
   AI_MODEL_FAST: '@cf/meta/llama-3.1-8b-instruct',
@@ -323,7 +320,6 @@ describe('authRoutes demo removal & security hardening', () => {
         departmentId: 'dept_1',
         vendorId: null,
       },
-      isDemoAuth: true,
     });
 
     const res = await app.request('/auth/me', { method: 'GET' }, baseEnv);

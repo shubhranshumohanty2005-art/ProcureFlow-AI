@@ -689,7 +689,6 @@ describe('procurementRoutes RBAC & cross-tenant isolation', () => {
     AI: {} as Ai,
     ENVIRONMENT: 'test',
     APP_URL: 'http://localhost:5173',
-    DEMO_MODE: 'false',
     AI_MODEL_PRIMARY: '@cf/meta/llama-3.3-70b-instruct-fp8-fast',
     AI_MODEL_FAST: '@cf/meta/llama-3.1-8b-instruct',
     AI_MODEL_VISION: '@cf/meta/llama-3.2-11b-vision-instruct',
@@ -716,7 +715,6 @@ describe('procurementRoutes RBAC & cross-tenant isolation', () => {
         departmentId: 'dept_a',
         vendorId: role === 'vendor' ? 'vnd_1' : null,
       });
-      c.set('isDemoAuth', false);
       await next();
     });
     app.route('/procurement', procurementRoutes);

@@ -71,7 +71,6 @@ function makeEnv(d1: D1Database): Env {
     AI: {} as Ai,
     ENVIRONMENT: 'production',
     APP_URL: 'https://procureflow.test',
-    DEMO_MODE: 'false',
     STORAGE_BACKEND: 'memory',
     AI_MODEL_PRIMARY: '@cf/meta/llama-3.3-70b-instruct-fp8-fast',
     AI_MODEL_FAST: '@cf/meta/llama-3.1-8b-instruct',

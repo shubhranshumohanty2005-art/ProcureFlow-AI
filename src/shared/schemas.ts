@@ -243,18 +243,18 @@ export const aiInvoiceExtractionSchema = z.object({
         unitPriceRupees: z.number().nonnegative(),
         taxRatePct: z.number().min(0).max(50).optional().default(18),
         totalRupees: z.number().nonnegative(),
-        confidence: z.number().min(0).max(1).default(0.8),
+        confidence: z.number().min(0).max(1).default(0),
       }),
     )
     .default([]),
   confidence: z
     .object({
-      invoiceNumber: z.number().min(0).max(1).default(0.7),
-      vendorName: z.number().min(0).max(1).default(0.7),
-      dates: z.number().min(0).max(1).default(0.7),
-      totals: z.number().min(0).max(1).default(0.7),
-      bankDetails: z.number().min(0).max(1).default(0.5),
-      overall: z.number().min(0).max(1).default(0.7),
+      invoiceNumber: z.number().min(0).max(1).default(0),
+      vendorName: z.number().min(0).max(1).default(0),
+      dates: z.number().min(0).max(1).default(0),
+      totals: z.number().min(0).max(1).default(0),
+      bankDetails: z.number().min(0).max(1).default(0),
+      overall: z.number().min(0).max(1).default(0),
     })
     .default({}),
 });

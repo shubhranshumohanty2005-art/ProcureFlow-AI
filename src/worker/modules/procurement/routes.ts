@@ -1276,7 +1276,7 @@ procurementRoutes.delete('/rules/:id', requireRoles('admin'), async (c) => {
 });
 
 // --- Approval Bottleneck Analytics ---
-procurementRoutes.get('/analytics/bottlenecks', async (c) => {
+procurementRoutes.get('/analytics/bottlenecks', requireRoles('admin', 'finance', 'manager'), async (c) => {
   const tenant = c.get('tenant')!;
   const db = getDb(c.env.DB);
 

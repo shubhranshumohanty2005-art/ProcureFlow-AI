@@ -1,5 +1,5 @@
 import React from 'react';
-import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
+import { BrowserRouter, Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import { AuthProvider, useAuth } from './AuthProvider';
 import { ThemeProvider } from './ThemeProvider';
 import { AppLayout } from '@/components/layout/AppLayout';
@@ -48,8 +48,11 @@ import { NotificationsPage } from '@/features/channels/NotificationsPage';
 import { AuditLogPage } from '@/features/org/AuditLogPage';
 import { SettingsPage } from '@/features/org/SettingsPage';
 
+const VENDOR_ALLOWED_PREFIXES = ['/vendor-portal', '/invoices', '/disputes', '/notifications'];
+
 function ProtectedRoute({ children }: { children: React.ReactNode }) {
   const { isAuthenticated, loading, user } = useAuth();
+  const location = useLocation();
   if (loading) {
     return (
       <div className="p-8">
@@ -62,6 +65,14 @@ function ProtectedRoute({ children }: { children: React.ReactNode }) {
   }
   if (!user?.activeOrg) {
     return <Navigate to="/onboarding" replace />;
+  }
+  if (
+    user.activeOrg.role === 'vendor' &&
+    !VENDOR_ALLOWED_PREFIXES.some(
+      (p) => location.pathname === p || location.pathname.startsWith(`${p}/`),
+    )
+  ) {
+    return <Navigate to="/vendor-portal" replace />;
   }
   return <>{children}</>;
 }

@@ -179,7 +179,7 @@ export function InventoryPage() {
     },
   });
 
-  const allItems = inventoryQuery.data ?? [];
+  const allItems = useMemo(() => inventoryQuery.data ?? [], [inventoryQuery.data]);
   const rows = useMemo(() => {
     return allItems.filter((it) => {
       if (lowStockOnly && !it.needsReorder) return false;

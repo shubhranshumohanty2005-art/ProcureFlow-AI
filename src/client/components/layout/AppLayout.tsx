@@ -60,15 +60,17 @@ export function AppLayout() {
     return () => window.removeEventListener('keydown', onKey);
   }, []);
 
+  const activeRole = user?.activeOrg?.role;
   const groups = useMemo(() => {
     const map = new Map<string, typeof NAV_ITEMS>();
     for (const item of NAV_ITEMS) {
+      if (item.roles && (!activeRole || !item.roles.includes(activeRole))) continue;
       const list = map.get(item.group) ?? [];
       list.push(item);
       map.set(item.group, list);
     }
     return Array.from(map.entries());
-  }, []);
+  }, [activeRole]);
 
   const sidebarContent = (
     <div className="flex h-full flex-col bg-surface border-r border-border">

@@ -14,19 +14,19 @@ Status legend:
 | 1 | Multi-company accounts | working | Live API (`admin@acme.in` vs `ops@nimbus.in`) | Strictly isolated by server `orgId`: Acme=6 vendors, Nimbus=0 vendors |
 | 2 | Role-based access (6 roles) | working | Live API across `admin`, `manager`, `finance`, `warehouse`, `employee`, `vendor` | Zero 5xx across core APIs; Employee blocked from `/org/audit-logs` (`403 FORBIDDEN`) |
 | 3 | Onboarding & invites | fixed | Live API (`POST /api/org/invites`) + code audit | Fixed HTML escaping of org name and honest `emailSent`/`emailWarning` status when Gmail SMTP is unconfigured |
-| 4 | Google login (Firebase) | not tested | Build verified + Firebase Web config added to `.env` | Live Google OAuth popup requires Firebase Auth **Google provider enabled** + authorized domain `procureflow-ai.codesentinel-app.workers.dev` and manual browser sign-in |
+| 4 | Google login (Firebase) | not tested | Build verified + Firebase Web config added to `.env` | Live Google OAuth popup requires manual browser sign-in with Google provider enabled in Firebase Console & authorized domain `procureflow-ai.codesentinel-app.workers.dev` |
 | 5 | Email OTP (6-digit) | working | Live Worker (`POST /api/auth/otp/request` → `200 { sent: true, expiresInSeconds: 300 }`) + `security.test.ts` | Verified **real Gmail SMTP send** from production Cloudflare Worker (`smtp.gmail.com:465` implicit TLS via `cloudflare:sockets`). Zero OTP/password leakage; global `400/day` cap active |
-| 6 | Purchase requests | working | Live E2E (`POST /api/procurement/requests` → `201 PR-2026-0107`) + `procurement.test.ts` | Integer paise totals computed server-side |
-| 7 | Approvals (anti-self-approval) | working | Live E2E (`403 SELF_APPROVAL_FORBIDDEN`) + `GET /approvals/pending` + `procurement.test.ts` | Strict `canSelfApprove` guard blocks requester from approving own PR |
+| 6 | Purchase requests | working | Live E2E (`verify-live-p2p.mjs`: `PR-2026-0001` `pending_approval`) + `procurement.test.ts` | Verified in isolated live production org; integer paise totals computed server-side |
+| 7 | Approvals (anti-self-approval) | working | Live E2E (`verify-live-p2p.mjs`: self-approval `403 SELF_APPROVAL_FORBIDDEN`, manager `approved`) + `procurement.test.ts` | Verified across real ephemeral Firebase users in production |
 | 8 | Budgets & approval rules | working | Live API (`GET /budgets`, `GET /rules`) + `procurement.test.ts` | Rule tier matching and utilization calculations verified |
-| 9 | Email approval links | fixed | Live API (`GET /email-approvals/:bad` → `404`) + code audit + `procurement.test.ts` | `previewUrl` removed completely; links are never logged or returned to browser. Live email delivery requires `SMTP_USER` & `SMTP_PASS` |
+| 9 | Email approval links | partial | Live API (`GET /email-approvals/:bad` → `404`) + code audit + `procurement.test.ts` | `previewUrl` removed; Gmail SMTP live delivery works. Real single-use email link click-through still needs manual inbox test |
 | 10 | Vendor portal | working | Live API (`GET /sourcing/portal/overview` as `vendor@techcore.in`) | Strictly scoped to `tenant.vendorId` |
 | 11 | Vendor scorecards | working | Live API (`GET /sourcing/vendors/vnd_techcore`) + `sourcing.test.ts` | Quality, delivery, price, and risk breakdown returned |
-| 12 | Quotes | working | Live API (`GET /sourcing/quotes`) + `sourcing.test.ts` | 3 seeded quotes with anomaly/recommendation scores |
-| 13 | Purchase orders | working | Live API (`GET /sourcing/purchase-orders`) + `sourcing.test.ts` | Split-order detection tested (crossing ₹2L within 7 days) |
-| 14 | Delivery receipts (GRN) | working | Live API (`GET /operations/receipts` as `warehouse@acme.in`) + `operations.test.ts` | 2 seeded GRNs including partial/damaged receipt |
-| 15 | Invoice upload & extraction | working | Live E2E (`scripts/verify-file-persistence.mjs`: **10/10 passed**) + `files.test.ts` + `operations.test.ts` | Persistent **Cloudflare KV** (`FILES_KV`, 5 MB max, MIME allowlist, D1 `file_objects` metadata) verified across a real Worker redeploy (`7a98d438-c682-4814-afcf-903603b21de8`): `sha256Match=true`, unauth `401`, cross-org `404`, cleaned up KV/D1/Firebase |
-| 16 | 3-way match | working | Live API (`GET /operations/invoices/inv_302`) + `operations.test.ts` | Exact, qty mismatch, price mismatch, and missing GRN cases unit-tested |
+| 12 | Quotes | working | Live E2E (`verify-live-p2p.mjs`: created & selected `201`) + `sourcing.test.ts` | Verified end-to-end in live production |
+| 13 | Purchase orders | working | Live E2E (`verify-live-p2p.mjs`: `PO-2026-0201` created & issued) + `sourcing.test.ts` | Split-order detection tested (crossing ₹2L within 7 days) |
+| 14 | Delivery receipts (GRN) | working | Live E2E (`verify-live-p2p.mjs`: `GRN-2026-4376721` confirmed by warehouse) + `operations.test.ts` | Verified end-to-end in live production |
+| 15 | Invoice upload & extraction | partial | Live E2E (`verify-file-persistence.mjs` **10/10** + `verify-live-p2p.mjs` `matched`/`exact_match`) | Persistent **Cloudflare KV** (`FILES_KV`, 5 MB max, MIME allowlist, D1 `file_objects`) verified across real Worker redeploy (`sha256Match=true`, unauth `401`, cross-org `404`). Note: in live P2P run, `POST /invoices/extract` returned `usedAi=false` (fell back cleanly to deterministic parser) — exact Workers AI inference response still marked partial |
+| 16 | 3-way match | working | Live E2E (`verify-live-p2p.mjs`: `status=matched`, `matchStatus=exact_match`, `fraudScore=10`) + `operations.test.ts` | Verified end-to-end from PR to `approved_to_pay` (ready to pay) |
 | 17 | Duplicate & fraud detection | working | Live API (`GET /operations/fraud-alerts`) + `operations.test.ts` | Duplicate invoice, bank change, split order, round-sum, and weekend checks verified |
 | 18 | Vendor risk score | working | Live API (`POST /sourcing/vendors/vnd_bharatlog/recalculate-risk` → `risk=68`) + `sourcing.test.ts` | Deterministic 0–100 score from late deliveries, error rate, and bank change |
 | 19 | Price anomaly alerts | working | Live API (`GET /sourcing/quotes`, `/operations/invoices`) + `sourcing.test.ts` + `operations.test.ts` | Flags quotes/invoices >15% above PO/historical baseline |
@@ -36,7 +36,7 @@ Status legend:
 | 23 | Budget forecasting | working | Live API (`GET /finance/forecasting`) + `finance.test.ts` | Burn rate, projected spend, variance paise, risk status |
 | 24 | Contract reminders | working | Live API (`GET /sourcing/contracts` + `POST /channels/cron/run-now` → 2 expiring notified) + `sourcing.test.ts` | 30-day expiry window verified via cron sweep |
 | 25 | What-if simulator | working | Live API (`bulk_discount` → ₹69.2K net savings, `11.73%`) + `finance.test.ts` | Deterministic integer-paise math with disclaimer |
-| 26 | Negotiation drafts | fixed | Live API (`GET /sourcing/negotiations`) + code audit (`sendEmail` guard) | Drafts never auto-send; sending requires explicit human action and honestly fails without `SMTP_USER` & `SMTP_PASS` in prod |
+| 26 | Negotiation drafts | partial | Live API (`GET /sourcing/negotiations`) + code audit (`sendEmail` guard) | Drafts never auto-send; Gmail SMTP live delivery works, but full outbound negotiation email send was not manually triggered end-to-end |
 | 27 | Early payment optimizer | working | Live API (`GET /finance/early-pay?hurdleRatePct=12` → 2 eligible) + `finance.test.ts` | Deterministic implied APR ranking |
 | 28 | Cash flow calendar | working | Live API (`GET /finance/cash-flow`) + `finance.test.ts` | 90-day window covering due dates, cutoffs, and settled payouts |
 | 29 | Inventory reorder | working | Live API (`GET /operations/inventory` + cron sweep → 3 reorder alerts) | Flags `currentStock <= reorderPoint` and creates draft PRs |
@@ -49,6 +49,16 @@ Status legend:
 | 36 | Audit log | working | Live API (`GET /org/audit-logs`: admin `200`, employee `403`) | Append-only history across state transitions |
 | 37 | Settings | working | Live API (`GET /org/departments`, `GET /org/members`) | 5 departments, 6 members in Acme India |
 | 38 | Landing page | working | Live HTTP (`200 text/html`, `og:title` present) + `LandingPage.test.tsx` (4/4 SSR tests) | All 11 sections, auth-aware CTAs, demo button hidden when `VITE_DEMO_MODE=false`. Full visual/mobile screenshot pending Chrome remote debugging |
+
+## Features Still Partial or Not Tested
+- **Partial:**
+  - `#9 Email approval links` — Gmail SMTP delivery verified live, `previewUrl` removed, invalid token returns `404`; real single-use inbox link click-through still needs manual verification.
+  - `#15 Invoice upload & extraction` — Persistent Cloudflare KV file upload/download verified `10/10` across a real redeploy; in the live P2P run `POST /invoices/extract` returned `usedAi=false` (fell back cleanly to the deterministic parser), so direct Workers AI extraction JSON conformance is still marked partial.
+  - `#26 Negotiation drafts` — Never auto-sends; Gmail SMTP delivery works, full outbound negotiation email click-through not yet manually triggered.
+- **Not tested:**
+  - `#4 Google login (Firebase)` — Requires manual browser OAuth sign-in after enabling Google provider & authorized domain in Firebase Console.
+  - `#32 Telegram alerts` — Requires `TELEGRAM_BOT_TOKEN` & `TELEGRAM_WEBHOOK_SECRET` Worker secrets.
+- **Redis Cache (`v1.2.0`):** TLS-enforced Redis TCP client (`cloudflare:sockets`) & local `docker-compose.yml` `redis:7-alpine` service are fully built and unit-tested (`6/6`). **Redis caching is active locally only** (`cacheActiveLocallyOnly: true` in production) because Redis Cloud Free does not support TLS.
 
 ## Production Safety Checks Verified
 - `DEMO_MODE=false` enforced on production Cloudflare Worker (`GET /api/auth/me` with `X-Demo-User` returns **`401 UNAUTHORIZED`**; `authMiddleware` now requires **both** `DEMO_MODE === 'true'` and `ENVIRONMENT !== 'production'`).

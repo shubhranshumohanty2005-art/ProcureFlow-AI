@@ -11,6 +11,7 @@ export default defineConfig({
     cloudflare({
       configPath: './wrangler.jsonc',
       persistState: { path: '.wrangler/state' },
+      remoteBindings: process.env.CF_REMOTE_BINDINGS === 'true',
     }),
   ],
   resolve: {

@@ -5,6 +5,18 @@ All notable changes to ProcureFlow AI will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.3.0] - 2026-12-27
+### Fixed
+- **Docker local startup (`Dockerfile`):** Installed `ca-certificates` on `node:22-bookworm-slim` (required by `workerd` runtime) and switched container startup to create local `.dev.vars` when missing and use idempotent `scripts/seed-if-empty.mjs`.
+- **Offline/Docker Vite dev (`vite.config.ts`):** Disabled `@cloudflare/vite-plugin` top-level `remoteBindings` by default (`CF_REMOTE_BINDINGS === 'true'` opt-in) so `docker compose up` and fresh clones start cleanly without requiring Cloudflare OAuth or `CLOUDFLARE_API_TOKEN`.
+- **Health diagnostic (`src/worker/services/email.ts`, `src/worker/index.ts`):** Added value-free `emailConfigReason` enum on `/api/health`.
+
+### Verified
+- **Real Gmail SMTP OTP** sent from production Cloudflare Worker (`smtp.gmail.com:465`, implicit TLS via `cloudflare:sockets` → `200 { sent: true }`).
+- **Cloudflare KV persistent file storage** (`scripts/verify-file-persistence.mjs`: **10/10 passed**) across a real Worker redeploy (`sha256Match=true`, unauth `401`, cross-org `404`, full cleanup).
+- **Live end-to-end P2P flow** (`scripts/verify-live-p2p.mjs`: **12/12 passed**) from PR → anti-self-approval (`403`) → manager approval → quote → PO → GRN → invoice extraction & 3-way match (`exact_match`) → `approved_to_pay`, with full cleanup.
+- **Docker Compose (`redis:7-alpine` + `app`)** verified booting healthy on `http://localhost:5173/api/health` in 12s; fresh-clone `run.bat` migration & idempotent seed verified without Redis.
+
 ## [1.2.0] - 2026-12-27
 ### Added
 - **TLS-enforced Redis TCP cache client** (`src/worker/services/redis-cache.ts`) over `cloudflare:sockets` (RESP2, strict timeouts, clean `QUIT` + socket close, password redaction).
