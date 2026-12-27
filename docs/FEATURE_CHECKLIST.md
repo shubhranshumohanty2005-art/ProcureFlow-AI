@@ -25,7 +25,7 @@ Status legend:
 | 12 | Quotes | working | Live API (`GET /sourcing/quotes`) + `sourcing.test.ts` | 3 seeded quotes with anomaly/recommendation scores |
 | 13 | Purchase orders | working | Live API (`GET /sourcing/purchase-orders`) + `sourcing.test.ts` | Split-order detection tested (crossing ₹2L within 7 days) |
 | 14 | Delivery receipts (GRN) | working | Live API (`GET /operations/receipts` as `warehouse@acme.in`) + `operations.test.ts` | 2 seeded GRNs including partial/damaged receipt |
-| 15 | Invoice upload & extraction | partial | Live API (`POST /operations/invoices/extract` → `201`) + `operations.test.ts` + warning banner | Extraction & regex fallback work; **uploaded files use temporary memory storage while Cloudflare R2 is not enabled** — amber warning banner now shown in UI |
+| 15 | Invoice upload & extraction | working | Live E2E (`scripts/verify-file-persistence.mjs`: **10/10 passed**) + `files.test.ts` + `operations.test.ts` | Persistent **Cloudflare KV** (`FILES_KV`, 5 MB max, MIME allowlist, D1 `file_objects` metadata) verified across a real Worker redeploy (`7a98d438-c682-4814-afcf-903603b21de8`): `sha256Match=true`, unauth `401`, cross-org `404`, cleaned up KV/D1/Firebase |
 | 16 | 3-way match | working | Live API (`GET /operations/invoices/inv_302`) + `operations.test.ts` | Exact, qty mismatch, price mismatch, and missing GRN cases unit-tested |
 | 17 | Duplicate & fraud detection | working | Live API (`GET /operations/fraud-alerts`) + `operations.test.ts` | Duplicate invoice, bank change, split order, round-sum, and weekend checks verified |
 | 18 | Vendor risk score | working | Live API (`POST /sourcing/vendors/vnd_bharatlog/recalculate-risk` → `risk=68`) + `sourcing.test.ts` | Deterministic 0–100 score from late deliveries, error rate, and bank change |
@@ -53,4 +53,5 @@ Status legend:
 ## Production Safety Checks Verified
 - `DEMO_MODE=false` enforced on production Cloudflare Worker (`GET /api/auth/me` with `X-Demo-User` returns **`401 UNAUTHORIZED`**; `authMiddleware` now requires **both** `DEMO_MODE === 'true'` and `ENVIRONMENT !== 'production'`).
 - Without `SMTP_USER` & `SMTP_PASS` in production, OTP requests return `503 EMAIL_NOT_CONFIGURED`, delete the unused OTP row, and **never log or leak passwords, OTP codes, or approval links**.
-- Without Cloudflare R2 enabled, `/api/health` exposes `ephemeralStorage: true` and the app shell displays a visible amber warning banner.
+- Persistent file storage uses **Cloudflare KV** (`FILES_KV`, `STORAGE_BACKEND="kv"`) — live persistence across a real Worker redeploy verified `10/10` (`sha256Match=true`, unauth `401`, cross-org `404`). Temporary memory warning hides automatically when `ephemeralStorage: false`.
+- **Redis caching** uses `cloudflare:sockets` with **TLS strictly required in production** (`cacheActiveLocallyOnly: true` until a TLS-enabled Redis host is configured); local `docker-compose.yml` runs `redis:7-alpine` (30 MB LRU).
