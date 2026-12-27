@@ -6,6 +6,7 @@ import {
   AlertTriangle,
   Banknote,
   CheckCircle2,
+  Download,
   Edit3,
   FileSearch,
   FileText,
@@ -14,9 +15,10 @@ import {
   Search,
   ShieldAlert,
   Sparkles,
+  Upload,
   X,
 } from 'lucide-react';
-import { api, ApiClientError } from '@/lib/api';
+import { api, apiFetch, ApiClientError, getActiveOrgId, getAuthToken } from '@/lib/api';
 import { useAuth } from '@/app/AuthProvider';
 import { formatINR } from '@shared/money.ts';
 import { formatDateIN } from '@/lib/utils';
@@ -61,7 +63,12 @@ interface InvoiceDetail {
     extractedBankIfsc: string | null;
     confidence: Record<string, number>;
     reviewedAt: string | null;
+    fileMimeType?: string | null;
   };
+  extractionSource?: {
+    usedAi: boolean;
+    model: string;
+  } | null;
   lineItems: {
     id: string;
     poItemId: string | null;
@@ -143,95 +150,19 @@ interface InvoiceMeta {
   purchaseOrders: { id: string; poNumber: string; vendorId: string; status: string; totalPaise: number }[];
 }
 
-const SAMPLE_PRESETS: { key: string; label: string; badge: string; text: string }[] = [
-  {
-    key: 'clean',
-    label: 'Clean 3-Way Match',
-    badge: 'Clean',
-    text: `TAX INVOICE
-Vendor: TechCore Systems Pvt Ltd
-GSTIN: 29AABCT1122K1Z9
-Invoice No: INV-TC-2026-410
-Invoice Date: 2026-12-16
-Due Date: 2027-01-15
-PO Reference: PO-2026-0202
-Account No: 50200048192011
-IFSC: HDFC0001234
-
-Item | Qty | Unit Price | Amount
-Workstation Laptop Bundle | 3 | 160000 | 480000
-
-Subtotal: INR 4,80,000
-GST (18%): INR 86,400
-Grand Total: INR 5,66,400`,
-  },
-  {
-    key: 'overcharge',
-    label: 'Overcharge (+25% Price Mismatch)',
-    badge: 'Price Anomaly',
-    text: `TAX INVOICE
-Vendor: TechCore Systems Pvt Ltd
-GSTIN: 29AABCT1122K1Z9
-Invoice No: INV-TC-2026-778
-Invoice Date: 2026-12-16
-Due Date: 2027-01-15
-PO Reference: PO-2026-0202
-
-Item | Qty | Unit Price | Amount
-Workstation Laptop Bundle | 3 | 200000 | 600000
-
-Subtotal: INR 6,00,000
-GST (18%): INR 1,08,000
-Grand Total: INR 7,08,000`,
-  },
-  {
-    key: 'duplicate',
-    label: 'Duplicate Invoice Alert',
-    badge: 'Critical',
-    text: `TAX INVOICE
-Vendor: TechCore Systems Pvt Ltd
-GSTIN: 29AABCT1122K1Z9
-Invoice No: INV-TC-2026-301
-Invoice Date: 2026-12-16
-Due Date: 2027-01-15
-PO Reference: PO-2026-0202
-
-Item | Qty | Unit Price | Amount
-Workstation Laptop Bundle | 3 | 160000 | 480000
-
-Subtotal: INR 4,80,000
-GST (18%): INR 86,400
-Grand Total: INR 5,66,400`,
-  },
-  {
-    key: 'bank_change',
-    label: 'Bank Account Changed Fraud',
-    badge: 'High Risk',
-    text: `TAX INVOICE (URGENT - UPDATED BANK DETAILS)
-Vendor: Bharat Freight & Logistics
-Invoice No: INV-BL-2026-445
-Invoice Date: 2026-12-14
-Due Date: 2027-01-28
-PO Reference: PO-2026-0203
-Account No: 99887766554433
-IFSC: UTIB0009988
-
-Item | Qty | Unit Price | Amount
-Regional Freight Shipment - Zone South | 10 | 11200 | 112000
-
-Subtotal: INR 1,12,000
-GST (18%): INR 20,160
-Grand Total: INR 1,32,160`,
-  },
-];
-
-function ConfidenceChip({ score, label }: { score: number | undefined; label?: string }) {
-  const val = typeof score === 'number' && Number.isFinite(score) ? score : 0.7;
-  const pct = Math.round(val * 100);
+function ConfidenceChip({ score, label }: { score: number | null | undefined; label?: string }) {
+  if (typeof score !== 'number' || !Number.isFinite(score)) {
+    return (
+      <span className="inline-flex items-center rounded-full border border-border bg-surface-muted px-2 py-0.5 text-[10px] font-medium text-muted">
+        {label ? `${label} ` : ''}N/A
+      </span>
+    );
+  }
+  const pct = Math.round(score * 100);
   const cls =
-    val >= 0.9
+    score >= 0.9
       ? 'bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950/60 dark:text-emerald-300 dark:border-emerald-900'
-      : val >= 0.7
+      : score >= 0.7
         ? 'bg-amber-50 text-amber-700 border-amber-200 dark:bg-amber-950/60 dark:text-amber-300 dark:border-amber-900'
         : 'bg-rose-50 text-rose-700 border-rose-200 dark:bg-rose-950/60 dark:text-rose-300 dark:border-rose-900';
   return (
@@ -246,7 +177,11 @@ export function InvoicesPage() {
   const { user } = useAuth();
   const qc = useQueryClient();
   const role = user?.activeOrg?.role ?? 'employee';
+  const isVendor = role === 'vendor';
   const canPay = role === 'finance' || role === 'admin';
+  const canExtract = ['admin', 'finance', 'manager', 'vendor'].includes(role);
+  const canReview = ['admin', 'finance', 'manager'].includes(role);
+  const canOpenDispute = ['admin', 'finance', 'manager', 'warehouse'].includes(role);
 
   const [queueFilter, setQueueFilter] = useState<'all' | 'flagged' | 'matched' | 'needs_review' | 'approved_to_pay' | 'paid'>('all');
   const [search, setSearch] = useState('');
@@ -254,9 +189,50 @@ export function InvoicesPage() {
 
   // Extract modal state
   const [extractOpen, setExtractOpen] = useState(false);
-  const [rawText, setRawText] = useState(SAMPLE_PRESETS[0]!.text);
+  const [rawText, setRawText] = useState('');
+  const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [extractPoId, setExtractPoId] = useState('');
   const [extractVendorId, setExtractVendorId] = useState('');
+
+  const resetExtractModal = () => {
+    setRawText('');
+    setSelectedFile(null);
+    setExtractPoId('');
+    setExtractVendorId('');
+  };
+
+  const handleFileChange = async (file: File | null) => {
+    setSelectedFile(file);
+    if (!file) return;
+    if (file.type === 'text/plain' || file.type === 'text/csv' || /\.(txt|csv)$/i.test(file.name)) {
+      const text = await file.text().catch(() => '');
+      if (text.trim()) setRawText(text);
+    }
+  };
+
+  const handleDownloadDocument = async (invoiceId: string, fallbackName: string) => {
+    try {
+      const headers = new Headers();
+      const token = getAuthToken();
+      const orgId = getActiveOrgId();
+      if (token) headers.set('Authorization', `Bearer ${token}`);
+      if (orgId) headers.set('X-Org-Id', orgId);
+      const res = await fetch(`/api/operations/invoices/${invoiceId}/document`, { headers });
+      if (!res.ok) {
+        toast.error(`Failed to download document (${res.status})`);
+        return;
+      }
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = fallbackName;
+      a.click();
+      URL.revokeObjectURL(url);
+    } catch {
+      toast.error('Failed to download document');
+    }
+  };
 
   // Inline review edit state
   const [editMode, setEditMode] = useState(false);
@@ -284,7 +260,7 @@ export function InvoicesPage() {
   const metaQuery = useQuery({
     queryKey: ['operations', 'invoices-meta'],
     queryFn: () => api.get<InvoiceMeta>('/operations/invoices/meta'),
-    enabled: extractOpen,
+    enabled: extractOpen && !isVendor,
   });
 
   const filteredList = useMemo(() => {
@@ -330,24 +306,38 @@ export function InvoicesPage() {
   }, [detail]);
 
   const extractMutation = useMutation({
-    mutationFn: () =>
-      api.post<{ id: string; invoiceNumber: string; usedAi: boolean; matchStatus: string; fraudAlertsCreated: number }>(
+    mutationFn: () => {
+      if (selectedFile) {
+        const formData = new FormData();
+        formData.append('file', selectedFile);
+        if (rawText.trim()) formData.append('rawText', rawText);
+        if (extractPoId) formData.append('poId', extractPoId);
+        if (extractVendorId) formData.append('vendorId', extractVendorId);
+        return apiFetch<{ id: string; invoiceNumber: string; usedAi: boolean; matchStatus: string; fraudAlertsCreated: number }>(
+          '/operations/invoices/extract',
+          { method: 'POST', body: formData },
+        );
+      }
+      return api.post<{ id: string; invoiceNumber: string; usedAi: boolean; matchStatus: string; fraudAlertsCreated: number }>(
         '/operations/invoices/extract',
         {
           rawText,
           poId: extractPoId || null,
           vendorId: extractVendorId || null,
-          fileName: 'uploaded_invoice.txt',
         },
-      ),
+      );
+    },
     onSuccess: (res) => {
       toast.success(
-        `Extracted ${res.invoiceNumber} (${res.usedAi ? 'Workers AI' : 'Regex fallback'}) · ${res.matchStatus.replace(/_/g, ' ')}`,
+        `Extracted ${res.invoiceNumber} (${res.usedAi ? 'Workers AI' : 'Deterministic fallback'}) · ${res.matchStatus.replace(/_/g, ' ')}`,
       );
       setExtractOpen(false);
+      resetExtractModal();
       setSelectedId(res.id);
       void qc.invalidateQueries({ queryKey: ['operations', 'invoices'] });
+      void qc.invalidateQueries({ queryKey: ['operations', 'invoice-detail', res.id] });
       void qc.invalidateQueries({ queryKey: ['operations', 'fraud-alerts'] });
+      void qc.invalidateQueries({ queryKey: ['finance', 'dashboard'] });
     },
     onError: (err) => {
       toast.error(err instanceof ApiClientError ? err.message : 'Extraction failed');
@@ -368,6 +358,7 @@ export function InvoicesPage() {
       setEditMode(false);
       void qc.invalidateQueries({ queryKey: ['operations', 'invoices'] });
       void qc.invalidateQueries({ queryKey: ['operations', 'invoice-detail', selectedId] });
+      void qc.invalidateQueries({ queryKey: ['operations', 'fraud-alerts'] });
     },
     onError: (err) => {
       toast.error(err instanceof ApiClientError ? err.message : 'Review update failed');
@@ -407,6 +398,8 @@ export function InvoicesPage() {
       setPaymentRef('');
       void qc.invalidateQueries({ queryKey: ['operations', 'invoices'] });
       void qc.invalidateQueries({ queryKey: ['operations', 'invoice-detail', selectedId] });
+      void qc.invalidateQueries({ queryKey: ['procurement', 'budgets'] });
+      void qc.invalidateQueries({ queryKey: ['finance', 'dashboard'] });
     },
     onError: (err) => {
       toast.error(err instanceof ApiClientError ? err.message : 'Failed to mark paid');
@@ -455,10 +448,14 @@ export function InvoicesPage() {
         title="Invoice Review & 3-Way Match"
         description="Split-screen AI extraction with per-field confidence chips, PO/GRN/Invoice variance matching, and fraud gating."
         actions={
-          <Button onClick={() => setExtractOpen(true)}>
-            <Sparkles className="h-4 w-4" />
-            Extract Invoice (AI)
-          </Button>
+          canExtract ? (
+            <Button onClick={() => setExtractOpen(true)}>
+              <Sparkles className="h-4 w-4" />
+              Extract Invoice (AI)
+            </Button>
+          ) : (
+            <Badge variant="outline">Read-only ({role})</Badge>
+          )
         }
       />
 
@@ -584,6 +581,11 @@ export function InvoicesPage() {
                       <Badge status={detail.invoice.status} />
                       <Badge status={detail.matchResult.matchStatus} />
                       <ConfidenceChip score={detail.invoice.overallConfidence} label="Conf" />
+                      {detail.extractionSource && (
+                        <Badge variant={detail.extractionSource.usedAi ? 'brand' : 'outline'}>
+                          {detail.extractionSource.usedAi ? 'Workers AI' : 'Deterministic fallback'}
+                        </Badge>
+                      )}
                     </div>
                     <p className="mt-1 text-xs text-muted">
                       {detail.vendor?.name ?? 'Unknown Vendor'}
@@ -593,7 +595,20 @@ export function InvoicesPage() {
                     </p>
                   </div>
                   <div className="flex flex-wrap items-center gap-2">
-                    {detail.invoice.status !== 'paid' && detail.invoice.status !== 'rejected' && (
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      onClick={() =>
+                        void handleDownloadDocument(
+                          detail.invoice.id,
+                          detail.invoice.fileName || `${detail.invoice.invoiceNumber}.txt`,
+                        )
+                      }
+                    >
+                      <Download className="h-3.5 w-3.5" />
+                      Document
+                    </Button>
+                    {canReview && detail.invoice.status !== 'paid' && detail.invoice.status !== 'rejected' && (
                       <Button
                         size="sm"
                         variant="outline"
@@ -603,24 +618,26 @@ export function InvoicesPage() {
                         {editMode ? 'Cancel Edit' : 'Review Fields'}
                       </Button>
                     )}
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      onClick={() => {
-                        setDisputeAmountRupees(
-                          String(
-                            Math.max(
-                              1,
-                              Math.round(Math.abs(detail.matchResult.totalVariancePaise || detail.invoice.totalPaise) / 100),
+                    {canOpenDispute && (
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        onClick={() => {
+                          setDisputeAmountRupees(
+                            String(
+                              Math.max(
+                                1,
+                                Math.round(Math.abs(detail.matchResult.totalVariancePaise || detail.invoice.totalPaise) / 100),
+                              ),
                             ),
-                          ),
-                        );
-                        setDisputeOpen(true);
-                      }}
-                    >
-                      <Scale className="h-3.5 w-3.5" />
-                      Open Dispute
-                    </Button>
+                          );
+                          setDisputeOpen(true);
+                        }}
+                      >
+                        <Scale className="h-3.5 w-3.5" />
+                        Open Dispute
+                      </Button>
+                    )}
                     {canPay &&
                       ['matched', 'flagged', 'disputed'].includes(detail.invoice.status) && (
                         <Button
@@ -887,6 +904,30 @@ export function InvoicesPage() {
                   </table>
                 </div>
               </Card>
+
+              {detail.disputes.length > 0 && (
+                <Card>
+                  <CardHeader className="pb-2">
+                    <CardTitle>Linked Disputes ({detail.disputes.length})</CardTitle>
+                  </CardHeader>
+                  <CardContent className="space-y-2">
+                    {detail.disputes.map((d) => (
+                      <div
+                        key={d.id}
+                        className="flex items-center justify-between rounded-lg border border-border px-3 py-2 text-xs"
+                      >
+                        <div className="flex items-center gap-2">
+                          <span className="font-semibold tabular-nums text-foreground">{d.caseNumber}</span>
+                          <Badge status={d.status} />
+                        </div>
+                        <span className="font-semibold tabular-nums text-foreground">
+                          {formatINR(d.amountPaise, { decimals: false })}
+                        </span>
+                      </div>
+                    ))}
+                  </CardContent>
+                </Card>
+              )}
             </>
           )}
         </div>
@@ -900,71 +941,96 @@ export function InvoicesPage() {
               <div>
                 <h2 className="text-lg font-semibold text-foreground">Extract Invoice with AI</h2>
                 <p className="text-xs text-muted">
-                  Paste OCR/invoice text or load a sample preset to test 3-way matching and fraud detection.
+                  Upload a real invoice file or paste OCR/invoice text to run extraction, 3-way matching, and fraud checks.
                 </p>
               </div>
               <button
                 type="button"
-                onClick={() => setExtractOpen(false)}
+                onClick={() => {
+                  setExtractOpen(false);
+                  resetExtractModal();
+                }}
                 className="rounded-lg p-1.5 text-muted hover:bg-surface-muted cursor-pointer"
               >
                 <X className="h-4 w-4" />
               </button>
             </div>
 
-            <div className="mb-3">
-              <Label>Load Sample Scenario</Label>
-              <div className="mt-1.5 flex flex-wrap gap-2">
-                {SAMPLE_PRESETS.map((preset) => (
-                  <button
-                    key={preset.key}
-                    type="button"
-                    onClick={() => setRawText(preset.text)}
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-surface-muted/60 px-2.5 py-1.5 text-xs font-medium text-foreground hover:border-[#4F46E5] transition-colors cursor-pointer"
-                  >
-                    <span>{preset.label}</span>
-                  </button>
-                ))}
+            <div className="mb-3 space-y-1.5">
+              <Label>Upload Invoice File (optional)</Label>
+              <div className="flex flex-wrap items-center gap-2">
+                <label className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-surface-muted/60 px-3 py-1.5 text-xs font-medium text-foreground hover:border-[#4F46E5] transition-colors cursor-pointer">
+                  <Upload className="h-3.5 w-3.5" />
+                  <span>{selectedFile ? 'Replace File' : 'Choose File (.txt, .csv, .pdf, image)'}</span>
+                  <input
+                    type="file"
+                    accept=".txt,.csv,.pdf,.png,.jpg,.jpeg,.webp"
+                    className="hidden"
+                    onChange={(e) => void handleFileChange(e.target.files?.[0] ?? null)}
+                  />
+                </label>
+                {selectedFile && (
+                  <span className="inline-flex items-center gap-1.5 rounded-full border border-border bg-surface px-2.5 py-1 text-xs text-foreground">
+                    <span className="truncate max-w-[200px]">{selectedFile.name}</span>
+                    <span className="text-muted">({Math.max(1, Math.round(selectedFile.size / 1024))} KB)</span>
+                    <button
+                      type="button"
+                      onClick={() => setSelectedFile(null)}
+                      className="text-muted hover:text-foreground cursor-pointer"
+                      aria-label="Remove file"
+                    >
+                      <X className="h-3 w-3" />
+                    </button>
+                  </span>
+                )}
               </div>
+              {selectedFile && !/\.(txt|csv)$/i.test(selectedFile.name) && (
+                <p className="text-[11px] text-amber-600 dark:text-amber-400">
+                  Binary files (PDF/images) are stored securely; paste the OCR/invoice text below for extraction.
+                </p>
+              )}
             </div>
 
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 mb-3">
-              <div className="space-y-1">
-                <Label>Link Purchase Order (optional)</Label>
-                <select
-                  value={extractPoId}
-                  onChange={(e) => setExtractPoId(e.target.value)}
-                  className="flex h-9 w-full rounded-lg border border-border bg-surface px-3 text-xs text-foreground"
-                >
-                  <option value="">Auto-detect from text</option>
-                  {(metaQuery.data?.purchaseOrders ?? []).map((po) => (
-                    <option key={po.id} value={po.id}>
-                      {po.poNumber} ({formatINR(po.totalPaise, { decimals: false })})
-                    </option>
-                  ))}
-                </select>
+            {!isVendor && (
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 mb-3">
+                <div className="space-y-1">
+                  <Label>Link Purchase Order (optional)</Label>
+                  <select
+                    value={extractPoId}
+                    onChange={(e) => setExtractPoId(e.target.value)}
+                    className="flex h-9 w-full rounded-lg border border-border bg-surface px-3 text-xs text-foreground"
+                  >
+                    <option value="">Auto-detect from text</option>
+                    {(metaQuery.data?.purchaseOrders ?? []).map((po) => (
+                      <option key={po.id} value={po.id}>
+                        {po.poNumber} ({formatINR(po.totalPaise, { decimals: false })})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div className="space-y-1">
+                  <Label>Vendor Override (optional)</Label>
+                  <select
+                    value={extractVendorId}
+                    onChange={(e) => setExtractVendorId(e.target.value)}
+                    className="flex h-9 w-full rounded-lg border border-border bg-surface px-3 text-xs text-foreground"
+                  >
+                    <option value="">Auto-detect from GSTIN / name</option>
+                    {(metaQuery.data?.vendors ?? []).map((v) => (
+                      <option key={v.id} value={v.id}>
+                        {v.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
               </div>
-              <div className="space-y-1">
-                <Label>Vendor Override (optional)</Label>
-                <select
-                  value={extractVendorId}
-                  onChange={(e) => setExtractVendorId(e.target.value)}
-                  className="flex h-9 w-full rounded-lg border border-border bg-surface px-3 text-xs text-foreground"
-                >
-                  <option value="">Auto-detect from GSTIN / name</option>
-                  {(metaQuery.data?.vendors ?? []).map((v) => (
-                    <option key={v.id} value={v.id}>
-                      {v.name}
-                    </option>
-                  ))}
-                </select>
-              </div>
-            </div>
+            )}
 
             <div className="space-y-1.5">
-              <Label>Invoice Text / OCR Content *</Label>
+              <Label>Invoice Text / OCR Content {selectedFile && /\.(txt|csv)$/i.test(selectedFile.name) ? '(auto-loaded)' : '*'}</Label>
               <Textarea
                 rows={11}
+                placeholder="Paste the invoice text or OCR output here (vendor name, GSTIN, invoice number, dates, PO reference, line items, and totals)..."
                 value={rawText}
                 onChange={(e) => setRawText(e.target.value)}
                 className="font-mono text-xs"
@@ -972,11 +1038,21 @@ export function InvoicesPage() {
             </div>
 
             <div className="mt-4 flex justify-end gap-2">
-              <Button variant="outline" onClick={() => setExtractOpen(false)}>
+              <Button
+                variant="outline"
+                onClick={() => {
+                  setExtractOpen(false);
+                  resetExtractModal();
+                }}
+              >
                 Cancel
               </Button>
               <Button
-                disabled={rawText.trim().length < 10 || extractMutation.isPending}
+                disabled={
+                  (!selectedFile && rawText.trim().length < 10) ||
+                  (selectedFile !== null && !/\.(txt|csv)$/i.test(selectedFile.name) && rawText.trim().length < 10) ||
+                  extractMutation.isPending
+                }
                 onClick={() => extractMutation.mutate()}
               >
                 <Sparkles className="h-4 w-4" />
@@ -1001,7 +1077,7 @@ export function InvoicesPage() {
             <Textarea
               className="mt-3"
               rows={3}
-              placeholder="e.g. Verified with vendor CFO that this covers a separate replacement batch..."
+              placeholder="Enter audit justification for overriding this duplicate alert..."
               value={overrideReason}
               onChange={(e) => setOverrideReason(e.target.value)}
             />
@@ -1030,7 +1106,7 @@ export function InvoicesPage() {
             <div className="mt-3 space-y-1">
               <Label>Payment Reference / UTR (optional)</Label>
               <Input
-                placeholder="Auto-generated if blank (e.g. UTR-2026-...)"
+                placeholder="Auto-generated if blank"
                 value={paymentRef}
                 onChange={(e) => setPaymentRef(e.target.value)}
               />

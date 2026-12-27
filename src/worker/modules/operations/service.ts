@@ -188,6 +188,10 @@ export function parseInvoiceFallback(rawText: string): AiInvoiceExtraction {
   const bankIfsc = ifscMatch?.[1]?.toUpperCase() ?? null;
 
   // Monetary Totals
+  const gstRateMatch = rawText.match(
+    /(?:gst|igst|cgst\s*\+?\s*sgst|tax)\s*\(\s*(\d+(?:\.\d+)?)\s*%\s*\)/i,
+  );
+  const detectedTaxRatePct = gstRateMatch?.[1] ? Number.parseFloat(gstRateMatch[1]) : null;
   const subtotalMatch = rawText.match(
     /(?:sub\s*-?\s*total|taxable\s+(?:amount|value)|net\s+amount)\s*[:|-]?\s*(?:INR|Rs\.?|₹)?\s*([\d,]+(?:\.\d{1,2})?)/i,
   );
@@ -201,6 +205,12 @@ export function parseInvoiceFallback(rawText: string): AiInvoiceExtraction {
   let subtotalRupees = parseNumberToken(subtotalMatch?.[1]);
   let taxRupees = parseNumberToken(taxMatch?.[1]);
   let totalRupees = parseNumberToken(totalMatch?.[1]);
+  const lineTaxRatePct =
+    detectedTaxRatePct !== null && Number.isFinite(detectedTaxRatePct) && detectedTaxRatePct >= 0 && detectedTaxRatePct <= 50
+      ? detectedTaxRatePct
+      : taxRupees === 0
+        ? 0
+        : 18;
 
   // Line Items
   const lineItems: AiInvoiceExtraction['lineItems'] = [];
@@ -225,7 +235,7 @@ export function parseInvoiceFallback(rawText: string): AiInvoiceExtraction {
           description: desc,
           quantity: qty,
           unitPriceRupees: unitPrice,
-          taxRatePct: 18,
+          taxRatePct: lineTaxRatePct,
           totalRupees: lineTotal,
           confidence: 0.82,
         });
@@ -246,7 +256,7 @@ export function parseInvoiceFallback(rawText: string): AiInvoiceExtraction {
           description: multMatch[1].replace(/^\d+[.)]\s*/, '').trim(),
           quantity: qty,
           unitPriceRupees: unitPrice,
-          taxRatePct: 18,
+          taxRatePct: lineTaxRatePct,
           totalRupees: explicitTotal ?? qty * unitPrice,
           confidence: 0.78,
         });
@@ -270,9 +280,9 @@ export function parseInvoiceFallback(rawText: string): AiInvoiceExtraction {
     taxRupees = Number(Math.max(0, totalRupees - subtotalRupees).toFixed(2));
   }
 
-  const invConf = invoiceNumber ? 0.86 : 0.3;
-  const vendorConf = vendorGstin ? 0.92 : vendorName ? 0.74 : 0.35;
-  const datesConf = invoiceDate && dueDate ? 0.88 : invoiceDate ? 0.72 : 0.35;
+  const invConf = invoiceNumber ? 0.86 : 0;
+  const vendorConf = vendorGstin ? 0.92 : vendorName ? 0.74 : 0;
+  const datesConf = invoiceDate && dueDate ? 0.88 : invoiceDate ? 0.72 : 0;
   const totalsConf =
     subtotalRupees !== null && totalRupees !== null
       ? taxRupees !== null
@@ -280,8 +290,8 @@ export function parseInvoiceFallback(rawText: string): AiInvoiceExtraction {
         : 0.78
       : totalRupees !== null
         ? 0.65
-        : 0.3;
-  const bankConf = bankAccountNumber && bankIfsc ? 0.84 : bankAccountNumber || bankIfsc ? 0.62 : 0.45;
+        : 0;
+  const bankConf = bankAccountNumber && bankIfsc ? 0.84 : bankAccountNumber || bankIfsc ? 0.62 : 0;
   const overall = Number(
     ((invConf + vendorConf + datesConf + totalsConf + bankConf) / 5).toFixed(2),
   );
@@ -509,9 +519,7 @@ export function computeThreeWayMatch(input: {
       : matchedPo.receivedQuantity;
     const referenceQty = hasGrn ? acceptedQty : matchedPo.quantity;
 
-    const qtyMismatch = hasGrn
-      ? li.quantity !== acceptedQty && li.quantity > acceptedQty
-      : false;
+    const qtyMismatch = hasGrn ? li.quantity > acceptedQty : false;
     // Also detect over-billing compared to ordered quantity even if GRN missing
     const overOrdered = li.quantity > matchedPo.quantity;
     const isQtyMismatch = qtyMismatch || overOrdered;
@@ -558,8 +566,12 @@ export function computeThreeWayMatch(input: {
 
   // Header-level fallback if no line items were parsed
   if (input.invoiceLines.length === 0) {
-    const subtotalDiff = input.invoiceSubtotalPaise - poSubtotalPaise;
-    if (Math.abs(subtotalDiff) > 100) {
+    const referenceSubtotal = hasGrn ? acceptedValuePaise : poSubtotalPaise;
+    const subtotalDiff = input.invoiceSubtotalPaise - referenceSubtotal;
+    if (hasGrn && input.invoiceSubtotalPaise > acceptedValuePaise + 100) {
+      qtyMismatchCount++;
+      totalVariancePaise = subtotalDiff;
+    } else if (Math.abs(subtotalDiff) > 100) {
       priceMismatchCount++;
       totalVariancePaise = subtotalDiff;
     }
