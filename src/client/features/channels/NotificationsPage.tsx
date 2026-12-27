@@ -48,6 +48,7 @@ interface NotificationsPayload {
 
 interface TelegramStatus {
   botConfigured: boolean;
+  webhookSecretConfigured?: boolean;
   isLinked: boolean;
   username: string | null;
   chatIdMasked: string | null;
@@ -182,11 +183,13 @@ export function NotificationsPage() {
     mutationFn: () =>
       api.post<{ sent: boolean; provider: string }>('/channels/telegram/test'),
     onSuccess: (res) => {
-      toast.success(
-        res.provider === 'console_dev'
-          ? 'Test alert logged (console_dev mode — add TELEGRAM_BOT_TOKEN for live delivery)'
-          : 'Test alert sent to your Telegram chat!',
-      );
+      if (res.provider === 'console_dev') {
+        toast.warning(
+          'Telegram bot is not configured (local dev simulation only). Set TELEGRAM_BOT_TOKEN for live delivery.',
+        );
+      } else {
+        toast.success('Test alert sent to your Telegram chat!');
+      }
     },
     onError: (err) => {
       toast.error(err instanceof Error ? err.message : 'Failed to send test alert');
@@ -435,12 +438,22 @@ export function NotificationsPage() {
                   </CardDescription>
                 </CardHeader>
                 <CardContent className="space-y-4">
-                  {!telegramQuery.data?.botConfigured && (
+                  {(!telegramQuery.data?.botConfigured ||
+                    telegramQuery.data?.webhookSecretConfigured === false) && (
                     <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800 dark:border-amber-900/60 dark:bg-amber-950/40 dark:text-amber-300">
-                      Running in <strong>console_dev</strong> mode — set{' '}
-                      <code className="font-mono">TELEGRAM_BOT_TOKEN</code> and{' '}
-                      <code className="font-mono">TELEGRAM_WEBHOOK_SECRET</code> for live Telegram
-                      Bot API delivery.
+                      {!telegramQuery.data?.botConfigured ? (
+                        <>
+                          Telegram bot is not configured yet — set{' '}
+                          <code className="font-mono">TELEGRAM_BOT_TOKEN</code> and{' '}
+                          <code className="font-mono">TELEGRAM_WEBHOOK_SECRET</code> in worker
+                          secrets to enable live Telegram delivery.
+                        </>
+                      ) : (
+                        <>
+                          Set <code className="font-mono">TELEGRAM_WEBHOOK_SECRET</code> in worker
+                          secrets to enable secure Telegram webhook callbacks in production.
+                        </>
+                      )}
                     </div>
                   )}
 
@@ -591,6 +604,11 @@ export function NotificationsPage() {
               <CardContent>
                 {cronRunsQuery.isLoading ? (
                   <LoadingState rows={3} />
+                ) : cronRunsQuery.isError ? (
+                  <ErrorState
+                    message="Could not load sweep run history."
+                    onRetry={() => void cronRunsQuery.refetch()}
+                  />
                 ) : (cronRunsQuery.data?.length ?? 0) === 0 ? (
                   <p className="py-6 text-center text-xs text-muted">
                     No sweep runs recorded yet. Click “Run Sweep Now” to execute your first check.

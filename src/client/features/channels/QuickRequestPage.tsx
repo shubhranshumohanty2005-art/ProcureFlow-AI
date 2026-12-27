@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useFieldArray, useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
@@ -123,14 +123,8 @@ const formSchema = z.object({
 
 type QuickPrFormValues = z.infer<typeof formSchema>;
 
-const SAMPLE_PROMPTS = [
-  'Urgently need 5 Dell Latitude laptops at ₹65,000 each needed by tomorrow for new engineers',
-  'Order 20 reams A4 paper at Rs. 350 each and 6 printer toner cartridges at ₹2,400 each',
-  'Renew 15 Figma licenses at ₹1,200 each for the product design team',
-  'Book 10 ergonomic office chairs worth ₹40,000 total next week',
-];
-
 export function QuickRequestPage() {
+  const qc = useQueryClient();
   const [speechSupported] = useState(() => Boolean(getSpeechRecognitionCtor()));
   const [isListening, setIsListening] = useState(false);
   const [interimTranscript, setInterimTranscript] = useState('');
@@ -323,6 +317,9 @@ export function QuickRequestPage() {
       );
 
       setCreatedPr(res);
+      void qc.invalidateQueries({ queryKey: ['requests'] });
+      void qc.invalidateQueries({ queryKey: ['procurement'] });
+      void qc.invalidateQueries({ queryKey: ['dashboard'] });
       toast.success(
         submitImmediately
           ? 'Purchase request submitted for approval!'
@@ -485,35 +482,13 @@ export function QuickRequestPage() {
                 <Textarea
                   id="quick-request-input"
                   rows={5}
-                  placeholder="e.g. Urgently need 5 Dell Latitude laptops at ₹65,000 each needed by tomorrow for new engineers..."
+                  placeholder="Describe items, quantities, rough unit cost in INR, and target date..."
                   value={rawText}
                   onChange={(e) => {
                     setRawText(e.target.value);
                     if (!isListening) setInputSource('text');
                   }}
                 />
-              </div>
-
-              {/* Sample Prompt Chips */}
-              <div className="space-y-2">
-                <p className="text-[11px] font-medium uppercase tracking-wider text-muted">
-                  Try a sample prompt
-                </p>
-                <div className="flex flex-wrap gap-1.5">
-                  {SAMPLE_PROMPTS.map((sample) => (
-                    <button
-                      key={sample}
-                      type="button"
-                      onClick={() => {
-                        setRawText(sample);
-                        setInputSource('text');
-                      }}
-                      className="rounded-lg border border-border bg-surface px-2.5 py-1.5 text-left text-[11px] text-muted transition-colors hover:border-[#4F46E5] hover:text-foreground cursor-pointer"
-                    >
-                      {sample.length > 52 ? `${sample.slice(0, 52)}…` : sample}
-                    </button>
-                  ))}
-                </div>
               </div>
 
               <div className="flex gap-2 pt-1">
@@ -582,7 +557,7 @@ export function QuickRequestPage() {
                     <Label htmlFor="pr-title">Request title</Label>
                     <Input
                       id="pr-title"
-                      placeholder="e.g. 5× Dell Latitude Laptops"
+                      placeholder="Concise summary of items requested"
                       {...form.register('title')}
                     />
                     {form.formState.errors.title && (
@@ -599,13 +574,35 @@ export function QuickRequestPage() {
                       {...form.register('departmentId')}
                       className="flex h-9 w-full rounded-lg border border-border bg-surface px-3 py-1.5 text-sm text-foreground focus:border-[#4F46E5] focus:outline-none focus:ring-2 focus:ring-[#4F46E5]/20"
                     >
-                      <option value="">Select department…</option>
+                      <option value="">
+                        {departmentsQuery.isLoading
+                          ? 'Loading departments…'
+                          : (departmentsQuery.data?.length ?? 0) === 0
+                            ? 'No departments configured'
+                            : 'Select department…'}
+                      </option>
                       {(departmentsQuery.data ?? []).map((dept) => (
                         <option key={dept.id} value={dept.id}>
                           {dept.name} ({dept.code})
                         </option>
                       ))}
                     </select>
+                    {departmentsQuery.isError && (
+                      <p className="text-[11px] text-rose-600">
+                        Could not load departments from server.
+                      </p>
+                    )}
+                    {!departmentsQuery.isLoading &&
+                      !departmentsQuery.isError &&
+                      (departmentsQuery.data?.length ?? 0) === 0 && (
+                        <p className="text-[11px] text-amber-700 dark:text-amber-400">
+                          Ask an admin to create a department in{' '}
+                          <Link to="/settings" className="underline font-medium">
+                            Settings
+                          </Link>{' '}
+                          before submitting.
+                        </p>
+                      )}
                     {form.formState.errors.departmentId && (
                       <p className="text-[11px] text-rose-600">
                         {form.formState.errors.departmentId.message}
@@ -688,7 +685,7 @@ export function QuickRequestPage() {
                             </Label>
                             <Input
                               id={`item-name-${index}`}
-                              placeholder="Dell Latitude 5440"
+                              placeholder="Item description"
                               {...form.register(`items.${index}.itemName`)}
                             />
                           </div>

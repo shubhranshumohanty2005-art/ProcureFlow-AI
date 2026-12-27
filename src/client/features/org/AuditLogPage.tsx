@@ -1,10 +1,11 @@
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { History, Search, ShieldCheck } from 'lucide-react';
+import { ChevronLeft, ChevronRight, History, Search, ShieldCheck } from 'lucide-react';
 import { api } from '@/lib/api';
 import { PageHeader, LoadingState, EmptyState, ErrorState } from '@/components/shared/DataStates';
 import { Card, CardContent } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { formatRelativeTime } from '@/lib/utils';
 
@@ -22,6 +23,8 @@ interface AuditRow {
   createdAt: string;
 }
 
+const PAGE_SIZE = 25;
+
 const ENTITY_FILTERS = [
   { label: 'All', value: '' },
   { label: 'Requests', value: 'purchase_request' },
@@ -31,40 +34,45 @@ const ENTITY_FILTERS = [
   { label: 'Receipts', value: 'goods_receipt' },
   { label: 'Disputes', value: 'dispute' },
   { label: 'Contracts', value: 'contract' },
+  { label: 'Departments', value: 'department' },
+  { label: 'Members', value: 'membership' },
+  { label: 'Invites', value: 'invite' },
 ];
 
 export function AuditLogPage() {
   const [entityType, setEntityType] = useState('');
   const [search, setSearch] = useState('');
+  const [page, setPage] = useState(0);
 
-  const { data, isLoading, isError, error, refetch } = useQuery({
-    queryKey: ['audit-logs', entityType],
-    queryFn: () =>
-      api.get<AuditRow[]>(
-        `/org/audit-logs${entityType ? `?entityType=${encodeURIComponent(entityType)}` : ''}`,
-      ),
+  const queryParams = new URLSearchParams();
+  queryParams.set('limit', String(PAGE_SIZE + 1));
+  queryParams.set('offset', String(page * PAGE_SIZE));
+  if (entityType) queryParams.set('entityType', entityType);
+  if (search.trim()) queryParams.set('search', search.trim());
+
+  const { data, isLoading, isFetching, isError, error, refetch } = useQuery({
+    queryKey: ['audit-logs', entityType, search.trim(), page],
+    queryFn: () => api.get<AuditRow[]>(`/org/audit-logs?${queryParams.toString()}`),
   });
 
   if (isLoading) return <LoadingState />;
   if (isError) {
     return (
       <ErrorState
-        message={error instanceof Error ? error.message : 'Unable to load audit log (requires Admin, Finance, or Manager role).'}
+        message={
+          error instanceof Error
+            ? error.message
+            : 'Unable to load audit log (requires Admin, Finance, or Manager role).'
+        }
         onRetry={() => void refetch()}
       />
     );
   }
 
-  const rows = (data ?? []).filter((r) => {
-    if (!search.trim()) return true;
-    const q = search.toLowerCase();
-    return (
-      r.summary.toLowerCase().includes(q) ||
-      r.actorName.toLowerCase().includes(q) ||
-      r.action.toLowerCase().includes(q) ||
-      r.entityId.toLowerCase().includes(q)
-    );
-  });
+  const fetched = data ?? [];
+  const hasMore = fetched.length > PAGE_SIZE;
+  const rows = hasMore ? fetched.slice(0, PAGE_SIZE) : fetched;
+  const hasActiveFilter = Boolean(entityType || search.trim());
 
   return (
     <div className="space-y-6">
@@ -85,7 +93,11 @@ export function AuditLogPage() {
             {ENTITY_FILTERS.map((f) => (
               <button
                 key={f.value || 'all'}
-                onClick={() => setEntityType(f.value)}
+                type="button"
+                onClick={() => {
+                  setEntityType(f.value);
+                  setPage(0);
+                }}
                 className={`rounded-lg px-3 py-1.5 text-xs font-medium transition-colors cursor-pointer ${
                   entityType === f.value
                     ? 'bg-[#4F46E5] text-white'
@@ -100,7 +112,10 @@ export function AuditLogPage() {
             <Search className="absolute left-3 top-2.5 h-4 w-4 text-muted" />
             <Input
               value={search}
-              onChange={(e) => setSearch(e.target.value)}
+              onChange={(e) => {
+                setSearch(e.target.value);
+                setPage(0);
+              }}
               placeholder="Search actor, action, or ID…"
               className="pl-9"
             />
@@ -111,8 +126,12 @@ export function AuditLogPage() {
       {rows.length === 0 ? (
         <EmptyState
           icon={<History className="h-5 w-5" />}
-          title="No audit events match your filter"
-          description="Try clearing the search query or selecting a different entity filter."
+          title={hasActiveFilter ? 'No audit events match your filter' : 'No audit events recorded yet'}
+          description={
+            hasActiveFilter
+              ? 'Try clearing the search query or selecting a different entity filter.'
+              : 'Actions like approvals, invites, department changes, and invoice reviews will appear here.'
+          }
         />
       ) : (
         <Card>
@@ -163,6 +182,32 @@ export function AuditLogPage() {
                 ))}
               </tbody>
             </table>
+          </div>
+
+          <div className="flex items-center justify-between border-t border-border px-4 py-3 text-xs text-muted">
+            <span className="tabular-nums">
+              Page {page + 1} · Showing {rows.length} {rows.length === 1 ? 'event' : 'events'}
+            </span>
+            <div className="flex items-center gap-2">
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={page === 0 || isFetching}
+                onClick={() => setPage((p) => Math.max(0, p - 1))}
+              >
+                <ChevronLeft className="h-3.5 w-3.5" />
+                Previous
+              </Button>
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={!hasMore || isFetching}
+                onClick={() => setPage((p) => p + 1)}
+              >
+                Next
+                <ChevronRight className="h-3.5 w-3.5" />
+              </Button>
+            </div>
           </div>
         </Card>
       )}

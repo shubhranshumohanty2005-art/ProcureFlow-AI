@@ -22,7 +22,7 @@ vi.mock('@/app/ThemeProvider', () => ({
 }));
 
 describe('LandingPage', () => {
-  it('renders the hero headline, navbar links, demo data label, and /login routes when signed out', () => {
+  it('renders the hero headline, navbar links, illustrative preview, and /login routes without demo CTA when signed out', () => {
     const html = renderToStaticMarkup(
       <MemoryRouter>
         <LandingPage />
@@ -33,17 +33,27 @@ describe('LandingPage', () => {
     expect(html).toContain('Get started free');
     expect(html).toContain('Sign in');
     expect(html).toContain('href="/login"');
-    expect(html).toContain('Demo data');
+    expect(html).toContain('Illustrative preview');
     expect(html).toContain('href="#features"');
     expect(html).toContain('href="#how-it-works"');
     expect(html).toContain('href="#security"');
     expect(html).toContain('href="#faq"');
+    // Must never display demo login CTA or fake seeded vendor/invoice data
+    expect(html).not.toContain('Try the demo');
+    expect(html).not.toContain('/login?demo=1');
+    expect(html).not.toContain('VITE_DEMO_MODE');
+    expect(html).not.toContain('Demo data');
+    expect(html).not.toContain('TechCore');
+    expect(html).not.toContain('PR-2026-0142');
+    expect(html).not.toContain('INV-2026-0418');
+    expect(html).not.toContain('PO-2026-0097');
+    expect(html).not.toContain('29AABCT1332L1Z5');
     // Must never display fake certifications
     expect(html).not.toMatch(/\bSOC\s?2\b/i);
     expect(html).not.toMatch(/\bISO\s?27001\b/i);
   });
 
-  it('renders problem, 6-step workflow, features bento grid, and AI sample invoice with Demo data label', () => {
+  it('renders problem, 6-step workflow, features bento grid, and illustrative invoice review without fake vendor names', () => {
     const html = renderToStaticMarkup(
       <MemoryRouter>
         <LandingFlowSections />
@@ -61,8 +71,12 @@ describe('LandingPage', () => {
     expect(html).toContain('Finance &amp; Planning');
     expect(html).toContain('Operations');
     expect(html).toContain('Channels &amp; Intake');
-    expect(html).toContain('Demo data');
-    expect(html).toContain('INV-2026-0418');
+    expect(html).toContain('Illustrative example');
+    expect(html).not.toContain('Demo data');
+    expect(html).not.toContain('TechCore');
+    expect(html).not.toContain('INV-2026-0418');
+    expect(html).not.toContain('PO-2026-0094');
+    expect(html).not.toContain('29AABCT1332L1Z5');
   });
 
   it('renders all 6 accessible role tabs, security section, FAQ accordion, and GitHub footer link', () => {

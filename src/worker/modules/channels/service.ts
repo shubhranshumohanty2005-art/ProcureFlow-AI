@@ -17,14 +17,16 @@ export interface TelegramCommand {
 
 /**
  * Verifies Telegram webhook secret header (`X-Telegram-Bot-Api-Secret-Token`).
- * If `TELEGRAM_WEBHOOK_SECRET` is not configured in env, verification passes (dev mode).
+ * When `options.requireSecret` is true (production), missing `expectedSecret` fails closed.
+ * Otherwise, if `TELEGRAM_WEBHOOK_SECRET` is unset, verification passes (dev mode).
  */
 export function verifyTelegramWebhookSecret(
   providedHeader: string | undefined | null,
   expectedSecret: string | undefined | null,
+  options?: { requireSecret?: boolean },
 ): boolean {
   const expected = expectedSecret?.trim();
-  if (!expected) return true;
+  if (!expected) return !options?.requireSecret;
   if (!providedHeader) return false;
   return constantTimeEqual(providedHeader.trim(), expected);
 }

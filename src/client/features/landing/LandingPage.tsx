@@ -17,8 +17,6 @@ import { Button } from '@/components/ui/button';
 const LandingFlowSections = React.lazy(() => import('./LandingFlowSections'));
 const LandingInteractiveSections = React.lazy(() => import('./LandingInteractiveSections'));
 
-const DEMO_ENABLED = import.meta.env.VITE_DEMO_MODE === 'true';
-
 function upsertMetaTag(attr: 'name' | 'property', key: string, content: string) {
   if (typeof document === 'undefined') return;
   let el = document.head.querySelector(`meta[${attr}="${key}"]`);
@@ -40,26 +38,26 @@ function SectionFallback() {
 
 const PREVIEW_ROWS = [
   {
-    id: 'PR-2026-0142',
-    title: '5× Dell Latitude 5440',
+    id: 'PR-YYYY-XXXX',
+    title: 'Hardware Upgrade Request',
     dept: 'Engineering',
-    amount: '₹3,25,000',
+    statusLabel: 'Multi-step',
     status: 'Approved',
     tone: 'success' as const,
   },
   {
-    id: 'INV-2026-0418',
-    title: 'TechCore Supplies Pvt. Ltd.',
+    id: 'INV-YYYY-XXXX',
+    title: 'Supplier Invoice Check',
     dept: '3-Way Match',
-    amount: '₹3,98,250',
+    statusLabel: 'Variance check',
     status: 'Flagged',
     tone: 'danger' as const,
   },
   {
-    id: 'PO-2026-0097',
-    title: '15× Figma Organization Seats',
-    dept: 'Product Design',
-    amount: '₹1,80,000',
+    id: 'PO-YYYY-XXXX',
+    title: 'Software Seat Renewal',
+    dept: 'Procurement',
+    statusLabel: 'Vendor ack',
     status: 'Issued',
     tone: 'brand' as const,
   },
@@ -182,12 +180,6 @@ export function LandingPage() {
                         <ArrowRight className="h-4 w-4" />
                       </Link>
                     </Button>
-
-                    {!isAuthenticated && DEMO_ENABLED && (
-                      <Button size="lg" variant="outline" asChild>
-                        <Link to="/login?demo=1">Try the demo</Link>
-                      </Button>
-                    )}
                   </div>
 
                   <div className="flex flex-wrap items-center gap-x-5 gap-y-2 pt-2 text-xs text-muted">
@@ -206,7 +198,7 @@ export function LandingPage() {
                   </div>
                 </motion.div>
 
-                {/* Animated Dashboard Preview built in code (labeled "Demo data") */}
+                {/* Animated Workflow Preview built in code */}
                 <motion.div
                   initial={{ opacity: 0, y: 24, scale: 0.98 }}
                   animate={{ opacity: 1, y: 0, scale: 1 }}
@@ -225,7 +217,7 @@ export function LandingPage() {
                         </span>
                       </div>
                       <Badge variant="outline" className="text-[10px]">
-                        Demo data
+                        Illustrative preview
                       </Badge>
                     </div>
 
@@ -233,23 +225,24 @@ export function LandingPage() {
                       {/* Mini KPI strip */}
                       <div className="grid grid-cols-3 gap-3">
                         <div className="rounded-xl border border-border bg-surface-muted/40 p-3">
-                          <p className="text-[10px] text-muted">Monthly Spend</p>
-                          <p className="mt-1 text-base font-semibold tabular-nums text-foreground">
-                            ₹18.4L
+                          <p className="text-[10px] text-muted">Spend Tracking</p>
+                          <p className="mt-1 text-xs font-semibold text-foreground">
+                            Live in INR
                           </p>
                         </div>
                         <div className="rounded-xl border border-border bg-surface-muted/40 p-3">
-                          <p className="text-[10px] text-muted">Pending Approvals</p>
-                          <p className="mt-1 text-base font-semibold tabular-nums text-[#4F46E5] dark:text-indigo-400">
-                            4
+                          <p className="text-[10px] text-muted">Approvals</p>
+                          <p className="mt-1 text-xs font-semibold text-[#4F46E5] dark:text-indigo-400">
+                            Role-routed
                           </p>
                         </div>
                         <div className="rounded-xl border border-rose-200 bg-rose-50/60 p-3 dark:border-rose-900/50 dark:bg-rose-950/25">
                           <p className="text-[10px] text-rose-700 dark:text-rose-300">
-                            Flagged Alerts
+                            3-Way Match
                           </p>
-                          <p className="mt-1 flex items-center gap-1 text-base font-semibold tabular-nums text-rose-700 dark:text-rose-300">
-                            <ShieldAlert className="h-3.5 w-3.5" />1
+                          <p className="mt-1 flex items-center gap-1 text-xs font-semibold text-rose-700 dark:text-rose-300">
+                            <ShieldAlert className="h-3.5 w-3.5" />
+                            Auto-flagged
                           </p>
                         </div>
                       </div>
@@ -260,16 +253,16 @@ export function LandingPage() {
                           <span className="font-medium text-foreground">
                             Budget vs Spend by Department
                           </span>
-                          <span className="text-muted">Demo data</span>
+                          <span className="text-muted">Illustrative preview</span>
                         </div>
                         <div className="mt-3 flex h-24 items-end gap-3">
                           {[
-                            { label: 'Eng', pct: 78 },
-                            { label: 'Ops', pct: 62 },
-                            { label: 'Mkt', pct: 48 },
-                            { label: 'IT', pct: 86 },
-                            { label: 'HR', pct: 35 },
-                            { label: 'Fin', pct: 54 },
+                            { label: 'Eng', pct: 72 },
+                            { label: 'Ops', pct: 58 },
+                            { label: 'Mkt', pct: 44 },
+                            { label: 'IT', pct: 80 },
+                            { label: 'HR', pct: 32 },
+                            { label: 'Fin', pct: 50 },
                           ].map((bar, i) => (
                             <div key={bar.label} className="flex flex-1 flex-col items-center gap-1.5">
                               <motion.div
@@ -298,8 +291,8 @@ export function LandingPage() {
                               </p>
                             </div>
                             <div className="flex shrink-0 items-center gap-2">
-                              <span className="font-semibold tabular-nums text-foreground">
-                                {row.amount}
+                              <span className="text-[11px] font-medium text-muted">
+                                {row.statusLabel}
                               </span>
                               <Badge variant={row.tone}>{row.status}</Badge>
                             </div>
