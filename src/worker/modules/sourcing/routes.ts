@@ -26,6 +26,7 @@ import { requireRoles, requireTenant } from '../../middleware/rbac.ts';
 import { logAudit } from '../../services/audit.ts';
 import { runStructuredAi, wrapUntrustedData } from '../../services/ai.ts';
 import { sendEmail } from '../../services/email.ts';
+import { invalidateOrgCache, withCache } from '../../services/redis-cache.ts';
 import {
   CONTRACT_EXPIRING_SOON_DAYS,
   buildNegotiationFallback,
@@ -40,6 +41,20 @@ import {
 export const sourcingRoutes = new Hono<AppEnv>();
 
 sourcingRoutes.use('*', requireTenant);
+sourcingRoutes.use('*', async (c, next) => {
+  await next();
+  if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(c.req.method) && c.res.status < 400) {
+    const tenant = c.get('tenant');
+    if (tenant) {
+      const resources = ['dashboard', 'forecasting'];
+      const vendorMatch = c.req.path.match(/\/vendors\/([^/]+)/);
+      if (vendorMatch?.[1]) {
+        resources.push(`vendor_score:${vendorMatch[1]}`);
+      }
+      await invalidateOrgCache(c.env, tenant.orgId, resources);
+    }
+  }
+});
 
 function maskVendorRow<T extends { bankAccountNumber: string | null }>(row: T) {
   return {
@@ -118,97 +133,111 @@ sourcingRoutes.get('/vendors/:id', async (c) => {
   }
 
   const db = getDb(c.env.DB);
-  const vendor = await db
-    .select()
-    .from(schema.vendors)
-    .where(and(eq(schema.vendors.id, vendorId), eq(schema.vendors.orgId, tenant.orgId)))
-    .get();
+  const { value: vendorPayload, cached } = await withCache(
+    c.env,
+    { orgId: tenant.orgId, role: tenant.role, resource: `vendor_score:${vendorId}` },
+    60,
+    async () => {
+      const vendor = await db
+        .select()
+        .from(schema.vendors)
+        .where(and(eq(schema.vendors.id, vendorId), eq(schema.vendors.orgId, tenant.orgId)))
+        .get();
 
-  if (!vendor) {
+      if (!vendor) {
+        return null;
+      }
+
+      const [bankChanges, vendorContracts, poStats, alerts] = await Promise.all([
+        db
+          .select()
+          .from(schema.vendorBankChanges)
+          .where(
+            and(
+              eq(schema.vendorBankChanges.orgId, tenant.orgId),
+              eq(schema.vendorBankChanges.vendorId, vendorId),
+            ),
+          )
+          .orderBy(desc(schema.vendorBankChanges.createdAt))
+          .all(),
+        db
+          .select()
+          .from(schema.contracts)
+          .where(and(eq(schema.contracts.orgId, tenant.orgId), eq(schema.contracts.vendorId, vendorId)))
+          .orderBy(schema.contracts.endDate)
+          .all(),
+        db
+          .select({
+            count: sql<number>`count(*)`,
+            totalPaise: sql<number>`coalesce(sum(${schema.purchaseOrders.totalPaise}), 0)`,
+          })
+          .from(schema.purchaseOrders)
+          .where(
+            and(
+              eq(schema.purchaseOrders.orgId, tenant.orgId),
+              eq(schema.purchaseOrders.vendorId, vendorId),
+            ),
+          )
+          .get(),
+        db
+          .select()
+          .from(schema.fraudAlerts)
+          .where(
+            and(
+              eq(schema.fraudAlerts.orgId, tenant.orgId),
+              eq(schema.fraudAlerts.status, 'open'),
+              eq(schema.fraudAlerts.entityId, vendorId),
+            ),
+          )
+          .all(),
+      ]);
+
+      const hasUnverifiedBankChange =
+        !vendor.bankVerified && (bankChanges.some((b) => b.status === 'pending') || Boolean(vendor.bankChangedAt));
+
+      const riskBreakdown = calculateVendorRiskScore({
+        onTimeRatePct: vendor.onTimeRatePct,
+        invoiceErrorRatePct: vendor.invoiceErrorRatePct,
+        hasUnverifiedBankChange,
+        priceChangeVolatilityPct: 0,
+      });
+
+      return {
+        ...maskVendorRow(vendor),
+        scorecard: {
+          qualityScore: vendor.qualityScore,
+          deliveryScore: vendor.deliveryScore,
+          priceScore: vendor.priceScore,
+          onTimeRatePct: vendor.onTimeRatePct,
+          invoiceErrorRatePct: vendor.invoiceErrorRatePct,
+          avgLeadDays: vendor.avgLeadDays,
+          riskScore: vendor.riskScore,
+          riskLevel: vendor.riskLevel,
+          breakdown: riskBreakdown.breakdown,
+          factors: riskBreakdown.factors,
+        },
+        bankChanges,
+        contracts: vendorContracts.map((cnt) => {
+          const days = daysUntilDate(cnt.endDate);
+          return {
+            ...cnt,
+            daysUntilExpiry: days,
+            isExpiringSoon: days >= 0 && days <= CONTRACT_EXPIRING_SOON_DAYS,
+          };
+        }),
+        poCount: Number(poStats?.count ?? 0),
+        totalPoSpendPaise: Number(poStats?.totalPaise ?? 0),
+        openAlerts: alerts,
+      };
+    },
+  );
+
+  if (!vendorPayload) {
     return fail(c, 'NOT_FOUND', 'Vendor not found', 404);
   }
 
-  const [bankChanges, vendorContracts, poStats, alerts] = await Promise.all([
-    db
-      .select()
-      .from(schema.vendorBankChanges)
-      .where(
-        and(
-          eq(schema.vendorBankChanges.orgId, tenant.orgId),
-          eq(schema.vendorBankChanges.vendorId, vendorId),
-        ),
-      )
-      .orderBy(desc(schema.vendorBankChanges.createdAt))
-      .all(),
-    db
-      .select()
-      .from(schema.contracts)
-      .where(and(eq(schema.contracts.orgId, tenant.orgId), eq(schema.contracts.vendorId, vendorId)))
-      .orderBy(schema.contracts.endDate)
-      .all(),
-    db
-      .select({
-        count: sql<number>`count(*)`,
-        totalPaise: sql<number>`coalesce(sum(${schema.purchaseOrders.totalPaise}), 0)`,
-      })
-      .from(schema.purchaseOrders)
-      .where(
-        and(
-          eq(schema.purchaseOrders.orgId, tenant.orgId),
-          eq(schema.purchaseOrders.vendorId, vendorId),
-        ),
-      )
-      .get(),
-    db
-      .select()
-      .from(schema.fraudAlerts)
-      .where(
-        and(
-          eq(schema.fraudAlerts.orgId, tenant.orgId),
-          eq(schema.fraudAlerts.status, 'open'),
-          eq(schema.fraudAlerts.entityId, vendorId),
-        ),
-      )
-      .all(),
-  ]);
-
-  const hasUnverifiedBankChange =
-    !vendor.bankVerified && (bankChanges.some((b) => b.status === 'pending') || Boolean(vendor.bankChangedAt));
-
-  const riskBreakdown = calculateVendorRiskScore({
-    onTimeRatePct: vendor.onTimeRatePct,
-    invoiceErrorRatePct: vendor.invoiceErrorRatePct,
-    hasUnverifiedBankChange,
-    priceChangeVolatilityPct: 0,
-  });
-
-  return ok(c, {
-    ...maskVendorRow(vendor),
-    scorecard: {
-      qualityScore: vendor.qualityScore,
-      deliveryScore: vendor.deliveryScore,
-      priceScore: vendor.priceScore,
-      onTimeRatePct: vendor.onTimeRatePct,
-      invoiceErrorRatePct: vendor.invoiceErrorRatePct,
-      avgLeadDays: vendor.avgLeadDays,
-      riskScore: vendor.riskScore,
-      riskLevel: vendor.riskLevel,
-      breakdown: riskBreakdown.breakdown,
-      factors: riskBreakdown.factors,
-    },
-    bankChanges,
-    contracts: vendorContracts.map((cnt) => {
-      const days = daysUntilDate(cnt.endDate);
-      return {
-        ...cnt,
-        daysUntilExpiry: days,
-        isExpiringSoon: days >= 0 && days <= CONTRACT_EXPIRING_SOON_DAYS,
-      };
-    }),
-    poCount: Number(poStats?.count ?? 0),
-    totalPoSpendPaise: Number(poStats?.totalPaise ?? 0),
-    openAlerts: alerts,
-  });
+  c.header('X-Cache', cached ? 'HIT' : 'MISS');
+  return ok(c, vendorPayload);
 });
 
 sourcingRoutes.post('/vendors', requireRoles('admin', 'finance', 'manager'), async (c) => {

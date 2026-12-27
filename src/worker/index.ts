@@ -14,6 +14,7 @@ import { fileRoutes } from './modules/files/routes.ts';
 import { isEmailConfigured } from './services/email.ts';
 import { isTelegramConfigured } from './services/telegram.ts';
 import { isPersistentStorage } from './services/storage.ts';
+import { getPublicCacheHealth } from './services/redis-cache.ts';
 import { handleScheduled } from './cron/index.ts';
 import { fail, ok } from './lib/http.ts';
 
@@ -48,6 +49,7 @@ app.get('/api/health', (c) => {
     demoMode: c.env.DEMO_MODE === 'true' && c.env.ENVIRONMENT !== 'production',
     storageBackend: persistent ? 'kv' : 'memory',
     ephemeralStorage: !persistent,
+    ...getPublicCacheHealth(c.env),
     emailConfigured: isEmailConfigured(c.env),
     telegramConfigured: isTelegramConfigured(c.env),
     timestamp: new Date().toISOString(),

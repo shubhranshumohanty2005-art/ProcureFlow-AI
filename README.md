@@ -60,6 +60,7 @@
 - **Backend:** Cloudflare Workers, Hono, Cron Triggers (`0 * * * *`, `0 4 * * *`) — single Worker serving API + SPA
 - **Database:** Cloudflare D1 + Drizzle ORM (35 tables, money stored as **integer paise**, formatted in **INR ₹**)
 - **Storage:** Swappable `StorageService` interface backed by **Cloudflare KV** (`FILES_KV` binding, 5 MB max/file, MIME/extension validation, private org+role access checks, D1 `file_objects` metadata, 900/day free-tier write guard, propagation retry) with in-memory fallback (`STORAGE_BACKEND=kv|memory`)
+- **Cache:** **Redis TCP client** (`cloudflare:sockets`, **TLS strictly required in production**). **Redis caching is active locally only** via `docker-compose.yml` (`redis:7-alpine`, 30 MB LRU); Redis Cloud Free does not support TLS (paid-only), so production reads cleanly from D1 without sending credentials unencrypted. Never uses KV for caching and never caches OTPs, tokens, or permissions.
 - **AI:** Cloudflare Workers AI (model IDs configurable via `wrangler.jsonc`)
 - **Email & Alerts:** Gmail SMTP (`smtp.gmail.com:465` implicit TLS via `cloudflare:sockets`, 400/day global cap) + Telegram Bot API
 - **AI Safety:** Untrusted document/user text is wrapped in `<document_data>` delimiters, treated strictly as data, and validated with Zod with deterministic fallbacks. Calculations, risk scores, fraud flags, and spend chat queries are 100% deterministic.
@@ -82,6 +83,7 @@ What `run.bat` does safely:
 - Creates `.env` and `.dev.vars` from the `.example` files **only if they do not exist** (never overwrites)
 - Applies local D1 migrations (`--local --persist-to .wrangler/state`)
 - Seeds demo data **only when the local database is empty**
+- Works cleanly **without Redis** (automatically reads from local D1 when Redis is not running)
 - Waits until `/api/health` is ready and opens `http://localhost:5173`
 - Never touches the remote D1 database or deploys
 

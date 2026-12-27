@@ -1,9 +1,25 @@
 services:
+  redis:
+    image: redis:7-alpine
+    container_name: procureflow-redis-dev
+    command: ["redis-server", "--maxmemory", "30mb", "--maxmemory-policy", "allkeys-lru", "--save", ""]
+    ports:
+      - "6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+    restart: unless-stopped
+
   app:
     build:
       context: .
       target: dev
     container_name: procureflow-ai-dev
+    depends_on:
+      redis:
+        condition: service_healthy
     ports:
       - "5173:5173"
       - "8787:8787"
@@ -13,9 +29,13 @@ services:
       - procureflow_wrangler_state:/app/.wrangler
     environment:
       - NODE_ENV=development
+      - ENVIRONMENT=development
       - DEMO_MODE=true
       - VITE_DEMO_MODE=true
       - APP_URL=http://localhost:5173
+      - REDIS_HOST=redis
+      - REDIS_PORT=6379
+      - REDIS_TLS=false
     env_file:
       - path: .env
         required: false

@@ -5,6 +5,17 @@ All notable changes to ProcureFlow AI will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.2.0] - 2026-12-27
+### Added
+- **TLS-enforced Redis TCP cache client** (`src/worker/services/redis-cache.ts`) over `cloudflare:sockets` (RESP2, strict timeouts, clean `QUIT` + socket close, password redaction).
+- Caches `dashboard` (60s), `forecasting` (90s), `analytics/bottlenecks` (90s), and vendor scorecards (60s) with org+role-scoped keys (`pf:v1:{orgId}:{role}:{userId|shared}:{resource}`); strictly forbids caching OTPs, tokens, or permissions; invalidates automatically on create, update, and approval mutations (including public email approvals).
+- Transparent D1 fallback when Redis is unconfigured, times out, fails, or is blocked by the TLS guard.
+- Added local `redis:7-alpine` (30 MB LRU) service to `docker-compose.yml` (`REDIS_TLS=false` allowed **only** for local dev container hosts).
+- Added unit tests in `src/worker/services/redis-cache.test.ts` covering TLS enforcement, key isolation, forbidden resources, RESP2 encoding, cache hit/miss/invalidation, socket cleanup, and D1 fallback.
+
+### Security
+- **Production TLS required:** `ENVIRONMENT=production` strictly refuses plaintext Redis connections (`tls_required_in_production`). **Redis caching is active locally only** unless a TLS-enabled Redis endpoint is configured — credentials are never sent to Redis Cloud Free unencrypted.
+
 ## [1.1.0] - 2026-12-27
 ### Added
 - **Cloudflare KV persistent file storage** (`FILES_KV` binding, `STORAGE_BACKEND="kv"`, zero R2):

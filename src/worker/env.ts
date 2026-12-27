@@ -31,6 +31,13 @@ export interface Env {
   SMTP_SENDER_NAME?: string;
   SMTP_DAILY_LIMIT?: string;
 
+  // Redis TCP Cache (TLS required in production; plaintext allowed ONLY for local Docker dev)
+  REDIS_HOST?: string;
+  REDIS_PORT?: string;
+  REDIS_USERNAME?: string;
+  REDIS_PASSWORD?: string;
+  REDIS_TLS?: string; // 'true' (default) | 'false' (local dev container only)
+
   // Telegram Bot API
   TELEGRAM_BOT_TOKEN?: string;
   TELEGRAM_WEBHOOK_SECRET?: string;

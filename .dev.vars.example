@@ -40,10 +40,11 @@ AI_MODEL_VISION=@cf/meta/llama-3.2-11b-vision-instruct
 STORAGE_BACKEND=kv
 KV_DAILY_WRITE_LIMIT=900
 
-# Redis Cloud cache — PAUSED pending TLS confirmation!
-# Redis Cloud Free (30 MB / 30 conns) does NOT support TLS (paid-only).
-# Do NOT enable plaintext Redis credentials in production unless you explicitly accept unencrypted traffic.
-# REDIS_HOST=
-# REDIS_PORT=
-# REDIS_USERNAME=
-# REDIS_PASSWORD=
+# Redis TCP cache — TLS REQUIRED in production (never sends credentials in plaintext).
+# Redis Cloud Free (30 MB / 30 conns) does NOT support TLS (paid-only), so production falls back to D1.
+# For local Docker Compose only, plaintext is allowed when ENVIRONMENT=development and REDIS_HOST=redis.
+# REDIS_HOST=your-tls-redis-host
+# REDIS_PORT=6379
+# REDIS_USERNAME=default
+# REDIS_PASSWORD=your-redis-password
+# REDIS_TLS=true

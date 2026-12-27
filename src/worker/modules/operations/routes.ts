@@ -24,6 +24,7 @@ import { requireRoles, requireTenant } from '../../middleware/rbac.ts';
 import { createNotification, logAudit } from '../../services/audit.ts';
 import { runStructuredAi, wrapUntrustedData } from '../../services/ai.ts';
 import { getStorage } from '../../services/storage.ts';
+import { invalidateOrgCache } from '../../services/redis-cache.ts';
 import {
   computeDueDates,
   computeThreeWayMatch,
@@ -42,6 +43,15 @@ import {
 export const operationsRoutes = new Hono<AppEnv>();
 
 operationsRoutes.use('*', requireTenant);
+operationsRoutes.use('*', async (c, next) => {
+  await next();
+  if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(c.req.method) && c.res.status < 400) {
+    const tenant = c.get('tenant');
+    if (tenant) {
+      await invalidateOrgCache(c.env, tenant.orgId, ['dashboard', 'forecasting', 'bottlenecks']);
+    }
+  }
+});
 
 // ============================================================
 // Helper: Load PO + GRN context & compute match

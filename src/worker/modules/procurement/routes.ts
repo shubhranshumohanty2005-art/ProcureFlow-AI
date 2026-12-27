@@ -16,6 +16,7 @@ import { sha256Hex } from '../../lib/crypto.ts';
 import { fail, generateId, nowIso, ok } from '../../lib/http.ts';
 import { requireRoles, requireTenant } from '../../middleware/rbac.ts';
 import { logAudit } from '../../services/audit.ts';
+import { invalidateOrgCache, withCache } from '../../services/redis-cache.ts';
 import {
   HttpServiceError,
   computeBottleneckAnalytics,
@@ -285,6 +286,7 @@ procurementRoutes.post('/email-approvals/:token/decide', async (c) => {
       channel: 'email',
       ipAddress: c.req.header('cf-connecting-ip') ?? c.req.header('x-forwarded-for') ?? null,
     });
+    await invalidateOrgCache(c.env, tokenRow.orgId, ['dashboard', 'forecasting', 'bottlenecks']);
     return ok(c, { ...result, channel: 'email', decidedAt: claimedAt });
   } catch (err) {
     // Release token lock if business validation failed unexpectedly
@@ -308,6 +310,16 @@ procurementRoutes.use('/budgets/*', requireTenant);
 procurementRoutes.use('/rules', requireTenant);
 procurementRoutes.use('/rules/*', requireTenant);
 procurementRoutes.use('/analytics/*', requireTenant);
+
+procurementRoutes.use('*', async (c, next) => {
+  await next();
+  if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(c.req.method) && c.res.status < 400) {
+    const tenant = c.get('tenant');
+    if (tenant) {
+      await invalidateOrgCache(c.env, tenant.orgId, ['dashboard', 'forecasting', 'bottlenecks']);
+    }
+  }
+});
 
 // --- Duplicate Detector (must be registered BEFORE /requests/:id) ---
 procurementRoutes.get('/requests/check-duplicates', async (c) => {
@@ -1148,51 +1160,60 @@ procurementRoutes.get('/analytics/bottlenecks', async (c) => {
   const tenant = c.get('tenant')!;
   const db = getDb(c.env.DB);
 
-  const [steps, prs, usersRows, deptRows] = await Promise.all([
-    db
-      .select({
-        id: schema.approvalSteps.id,
-        entityId: schema.approvalSteps.entityId,
-        approverId: schema.approvalSteps.approverId,
-        approverRole: schema.approvalSteps.approverRole,
-        status: schema.approvalSteps.status,
-        createdAt: schema.approvalSteps.createdAt,
-        decisionAt: schema.approvalSteps.decisionAt,
-      })
-      .from(schema.approvalSteps)
-      .where(
-        and(
-          eq(schema.approvalSteps.orgId, tenant.orgId),
-          eq(schema.approvalSteps.entityType, 'purchase_request'),
-        ),
-      )
-      .all(),
-    db
-      .select({
-        id: schema.purchaseRequests.id,
-        departmentId: schema.purchaseRequests.departmentId,
-        estimatedTotalPaise: schema.purchaseRequests.estimatedTotalPaise,
-        status: schema.purchaseRequests.status,
-      })
-      .from(schema.purchaseRequests)
-      .where(eq(schema.purchaseRequests.orgId, tenant.orgId))
-      .all(),
-    db
-      .select({ id: schema.users.id, name: schema.users.name, role: schema.orgMemberships.role })
-      .from(schema.orgMemberships)
-      .innerJoin(schema.users, eq(schema.orgMemberships.userId, schema.users.id))
-      .where(eq(schema.orgMemberships.orgId, tenant.orgId))
-      .all(),
-    db
-      .select({ id: schema.departments.id, name: schema.departments.name })
-      .from(schema.departments)
-      .where(eq(schema.departments.orgId, tenant.orgId))
-      .all(),
-  ]);
+  const { value: analytics, cached } = await withCache(
+    c.env,
+    { orgId: tenant.orgId, role: tenant.role, resource: 'bottlenecks' },
+    90,
+    async () => {
+      const [steps, prs, usersRows, deptRows] = await Promise.all([
+        db
+          .select({
+            id: schema.approvalSteps.id,
+            entityId: schema.approvalSteps.entityId,
+            approverId: schema.approvalSteps.approverId,
+            approverRole: schema.approvalSteps.approverRole,
+            status: schema.approvalSteps.status,
+            createdAt: schema.approvalSteps.createdAt,
+            decisionAt: schema.approvalSteps.decisionAt,
+          })
+          .from(schema.approvalSteps)
+          .where(
+            and(
+              eq(schema.approvalSteps.orgId, tenant.orgId),
+              eq(schema.approvalSteps.entityType, 'purchase_request'),
+            ),
+          )
+          .all(),
+        db
+          .select({
+            id: schema.purchaseRequests.id,
+            departmentId: schema.purchaseRequests.departmentId,
+            estimatedTotalPaise: schema.purchaseRequests.estimatedTotalPaise,
+            status: schema.purchaseRequests.status,
+          })
+          .from(schema.purchaseRequests)
+          .where(eq(schema.purchaseRequests.orgId, tenant.orgId))
+          .all(),
+        db
+          .select({ id: schema.users.id, name: schema.users.name, role: schema.orgMemberships.role })
+          .from(schema.orgMemberships)
+          .innerJoin(schema.users, eq(schema.orgMemberships.userId, schema.users.id))
+          .where(eq(schema.orgMemberships.orgId, tenant.orgId))
+          .all(),
+        db
+          .select({ id: schema.departments.id, name: schema.departments.name })
+          .from(schema.departments)
+          .where(eq(schema.departments.orgId, tenant.orgId))
+          .all(),
+      ]);
 
-  const usersById = new Map(usersRows.map((u) => [u.id, { name: u.name, role: u.role }]));
-  const deptsById = new Map(deptRows.map((d) => [d.id, d.name]));
+      const usersById = new Map(usersRows.map((u) => [u.id, { name: u.name, role: u.role }]));
+      const deptsById = new Map(deptRows.map((d) => [d.id, d.name]));
 
-  const analytics = computeBottleneckAnalytics(steps, prs, usersById, deptsById);
+      return computeBottleneckAnalytics(steps, prs, usersById, deptsById);
+    },
+  );
+
+  c.header('X-Cache', cached ? 'HIT' : 'MISS');
   return ok(c, analytics);
 });

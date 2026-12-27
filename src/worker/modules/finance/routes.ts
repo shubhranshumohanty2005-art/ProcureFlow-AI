@@ -15,6 +15,7 @@ import { fail, generateId, nowIso, ok } from '../../lib/http.ts';
 import { requireRoles, requireTenant } from '../../middleware/rbac.ts';
 import { runStructuredAi, wrapUntrustedData } from '../../services/ai.ts';
 import { logAudit } from '../../services/audit.ts';
+import { invalidateOrgCache, withCache } from '../../services/redis-cache.ts';
 import {
   buildCashFlowCalendar,
   calculateWhatIfScenario,
@@ -32,6 +33,20 @@ import {
 export const financeRoutes = new Hono<AppEnv>();
 
 financeRoutes.use('*', requireTenant);
+financeRoutes.use('*', async (c, next) => {
+  await next();
+  if (
+    ['POST', 'PUT', 'PATCH', 'DELETE'].includes(c.req.method) &&
+    c.res.status < 400 &&
+    !c.req.path.includes('/spend-chat') &&
+    !c.req.path.includes('/simulator/')
+  ) {
+    const tenant = c.get('tenant');
+    if (tenant) {
+      await invalidateOrgCache(c.env, tenant.orgId, ['dashboard', 'forecasting']);
+    }
+  }
+});
 
 // ============================================================
 // Helper: Load common org data scoped strictly by orgId
@@ -136,103 +151,111 @@ financeRoutes.get('/dashboard', async (c) => {
   const tenant = c.get('tenant')!;
   const db = getDb(c.env.DB);
 
-  const [budgetRows, invRows, prRows, poRows, fraudRows, auditRows] = await Promise.all([
-    loadBudgetsWithDepts(db, tenant.orgId),
-    loadInvoicesWithVendors(db, tenant.orgId),
-    db
-      .select({ id: schema.purchaseRequests.id, status: schema.purchaseRequests.status })
-      .from(schema.purchaseRequests)
-      .where(eq(schema.purchaseRequests.orgId, tenant.orgId))
-      .all(),
-    db
-      .select({ id: schema.purchaseOrders.id, status: schema.purchaseOrders.status })
-      .from(schema.purchaseOrders)
-      .where(eq(schema.purchaseOrders.orgId, tenant.orgId))
-      .all(),
-    db
-      .select({ id: schema.fraudAlerts.id, status: schema.fraudAlerts.status })
-      .from(schema.fraudAlerts)
-      .where(eq(schema.fraudAlerts.orgId, tenant.orgId))
-      .all(),
-    db
-      .select({
-        id: schema.auditLogs.id,
-        action: schema.auditLogs.action,
-        entityType: schema.auditLogs.entityType,
-        entityId: schema.auditLogs.entityId,
-        actorName: schema.auditLogs.actorName,
-        createdAt: schema.auditLogs.createdAt,
-        summary: schema.auditLogs.summary,
-      })
-      .from(schema.auditLogs)
-      .where(eq(schema.auditLogs.orgId, tenant.orgId))
-      .orderBy(desc(schema.auditLogs.createdAt))
-      .limit(10)
-      .all(),
-  ]);
+  const { value: summary, cached } = await withCache<DashboardSummary>(
+    c.env,
+    { orgId: tenant.orgId, role: tenant.role, resource: 'dashboard' },
+    60,
+    async () => {
+      const [budgetRows, invRows, prRows, poRows, fraudRows, auditRows] = await Promise.all([
+        loadBudgetsWithDepts(db, tenant.orgId),
+        loadInvoicesWithVendors(db, tenant.orgId),
+        db
+          .select({ id: schema.purchaseRequests.id, status: schema.purchaseRequests.status })
+          .from(schema.purchaseRequests)
+          .where(eq(schema.purchaseRequests.orgId, tenant.orgId))
+          .all(),
+        db
+          .select({ id: schema.purchaseOrders.id, status: schema.purchaseOrders.status })
+          .from(schema.purchaseOrders)
+          .where(eq(schema.purchaseOrders.orgId, tenant.orgId))
+          .all(),
+        db
+          .select({ id: schema.fraudAlerts.id, status: schema.fraudAlerts.status })
+          .from(schema.fraudAlerts)
+          .where(eq(schema.fraudAlerts.orgId, tenant.orgId))
+          .all(),
+        db
+          .select({
+            id: schema.auditLogs.id,
+            action: schema.auditLogs.action,
+            entityType: schema.auditLogs.entityType,
+            entityId: schema.auditLogs.entityId,
+            actorName: schema.auditLogs.actorName,
+            createdAt: schema.auditLogs.createdAt,
+            summary: schema.auditLogs.summary,
+          })
+          .from(schema.auditLogs)
+          .where(eq(schema.auditLogs.orgId, tenant.orgId))
+          .orderBy(desc(schema.auditLogs.createdAt))
+          .limit(10)
+          .all(),
+      ]);
 
-  const totalAllocated = budgetRows.reduce((s, b) => s + b.allocatedPaise, 0);
-  const totalCommitted = budgetRows.reduce((s, b) => s + b.committedPaise, 0);
-  const budgetSpent = budgetRows.reduce((s, b) => s + b.spentPaise, 0);
-  const paidInvoiceTotal = invRows
-    .filter((i) => i.status === 'paid')
-    .reduce((s, i) => s + i.totalPaise, 0);
+      const totalAllocated = budgetRows.reduce((s, b) => s + b.allocatedPaise, 0);
+      const totalCommitted = budgetRows.reduce((s, b) => s + b.committedPaise, 0);
+      const budgetSpent = budgetRows.reduce((s, b) => s + b.spentPaise, 0);
+      const paidInvoiceTotal = invRows
+        .filter((i) => i.status === 'paid')
+        .reduce((s, i) => s + i.totalPaise, 0);
 
-  const totalSpendPaise = budgetSpent > 0 ? budgetSpent : paidInvoiceTotal;
-  const budgetUtilizationPct =
-    totalAllocated > 0
-      ? Number((((budgetSpent + totalCommitted) / totalAllocated) * 100).toFixed(1))
-      : 0;
+      const totalSpendPaise = budgetSpent > 0 ? budgetSpent : paidInvoiceTotal;
+      const budgetUtilizationPct =
+        totalAllocated > 0
+          ? Number((((budgetSpent + totalCommitted) / totalAllocated) * 100).toFixed(1))
+          : 0;
 
-  const monthlySpend = buildMonthlySpendSeries(invRows, totalAllocated, totalSpendPaise);
-  const currMonth = monthlySpend[monthlySpend.length - 1]?.spendPaise ?? 0;
-  const prevMonth = monthlySpend[monthlySpend.length - 2]?.spendPaise ?? 0;
-  const spendDeltaPct = percentageChange(currMonth, prevMonth);
+      const monthlySpend = buildMonthlySpendSeries(invRows, totalAllocated, totalSpendPaise);
+      const currMonth = monthlySpend[monthlySpend.length - 1]?.spendPaise ?? 0;
+      const prevMonth = monthlySpend[monthlySpend.length - 2]?.spendPaise ?? 0;
+      const spendDeltaPct = percentageChange(currMonth, prevMonth);
 
-  const openPrCount = prRows.filter(
-    (p) => !['completed', 'cancelled', 'rejected'].includes(p.status),
-  ).length;
-  const pendingApprovalCount = prRows.filter((p) => p.status === 'pending_approval').length;
-  const openPoCount = poRows.filter((p) => !['closed', 'cancelled'].includes(p.status)).length;
-  const flaggedInvoiceCount = invRows.filter(
-    (i) => i.status === 'flagged' || i.status === 'disputed',
-  ).length;
-  const readyToPayPaise = invRows
-    .filter((i) => i.status === 'approved_to_pay' || i.status === 'scheduled')
-    .reduce((s, i) => s + i.totalPaise, 0);
-  const fraudAlertsOpen = fraudRows.filter((f) => f.status === 'open').length;
+      const openPrCount = prRows.filter(
+        (p) => !['completed', 'cancelled', 'rejected'].includes(p.status),
+      ).length;
+      const pendingApprovalCount = prRows.filter((p) => p.status === 'pending_approval').length;
+      const openPoCount = poRows.filter((p) => !['closed', 'cancelled'].includes(p.status)).length;
+      const flaggedInvoiceCount = invRows.filter(
+        (i) => i.status === 'flagged' || i.status === 'disputed',
+      ).length;
+      const readyToPayPaise = invRows
+        .filter((i) => i.status === 'approved_to_pay' || i.status === 'scheduled')
+        .reduce((s, i) => s + i.totalPaise, 0);
+      const fraudAlertsOpen = fraudRows.filter((f) => f.status === 'open').length;
 
-  const spendByDepartment = budgetRows.map((b) => ({
-    department: b.departmentName,
-    spendPaise: b.spentPaise,
-    allocatedPaise: b.allocatedPaise,
-  }));
+      const spendByDepartment = budgetRows.map((b) => ({
+        department: b.departmentName,
+        spendPaise: b.spentPaise,
+        allocatedPaise: b.allocatedPaise,
+      }));
 
-  const catMap = new Map<string, number>();
-  for (const inv of invRows) {
-    if (!['paid', 'approved_to_pay', 'scheduled', 'matched'].includes(inv.status)) continue;
-    catMap.set(inv.category, (catMap.get(inv.category) ?? 0) + inv.totalPaise);
-  }
-  const spendByCategory = Array.from(catMap.entries())
-    .map(([category, spendPaise]) => ({ category, spendPaise }))
-    .sort((a, b) => b.spendPaise - a.spendPaise);
+      const catMap = new Map<string, number>();
+      for (const inv of invRows) {
+        if (!['paid', 'approved_to_pay', 'scheduled', 'matched'].includes(inv.status)) continue;
+        catMap.set(inv.category, (catMap.get(inv.category) ?? 0) + inv.totalPaise);
+      }
+      const spendByCategory = Array.from(catMap.entries())
+        .map(([category, spendPaise]) => ({ category, spendPaise }))
+        .sort((a, b) => b.spendPaise - a.spendPaise);
 
-  const summary: DashboardSummary = {
-    totalSpendPaise,
-    spendDeltaPct,
-    openPrCount,
-    pendingApprovalCount,
-    openPoCount,
-    flaggedInvoiceCount,
-    readyToPayPaise,
-    fraudAlertsOpen,
-    budgetUtilizationPct,
-    monthlySpend,
-    spendByDepartment,
-    spendByCategory,
-    recentActivity: auditRows,
-  };
+      return {
+        totalSpendPaise,
+        spendDeltaPct,
+        openPrCount,
+        pendingApprovalCount,
+        openPoCount,
+        flaggedInvoiceCount,
+        readyToPayPaise,
+        fraudAlertsOpen,
+        budgetUtilizationPct,
+        monthlySpend,
+        spendByDepartment,
+        spendByCategory,
+        recentActivity: auditRows,
+      };
+    },
+  );
 
+  c.header('X-Cache', cached ? 'HIT' : 'MISS');
   return ok(c, summary);
 });
 
@@ -670,39 +693,46 @@ financeRoutes.delete('/spend-chat/history', async (c) => {
 financeRoutes.get('/forecasting', async (c) => {
   const tenant = c.get('tenant')!;
   const db = getDb(c.env.DB);
-  const rows = await loadBudgetsWithDepts(db, tenant.orgId);
-  const window = getQuarterWindow();
 
-  const departments = rows
-    .map((r) => computeDepartmentForecast(r, window))
-    .sort((a, b) => b.utilizationPct - a.utilizationPct);
+  const { value: payload, cached } = await withCache(
+    c.env,
+    { orgId: tenant.orgId, role: tenant.role, resource: 'forecasting' },
+    90,
+    async () => {
+      const rows = await loadBudgetsWithDepts(db, tenant.orgId);
+      const window = getQuarterWindow();
 
-  const totals = departments.reduce(
-    (acc, d) => ({
-      allocatedPaise: acc.allocatedPaise + d.allocatedPaise,
-      committedPaise: acc.committedPaise + d.committedPaise,
-      spentPaise: acc.spentPaise + d.spentPaise,
-      projectedEndOfQuarterPaise: acc.projectedEndOfQuarterPaise + d.projectedEndOfQuarterPaise,
-      variancePaise: acc.variancePaise + d.variancePaise,
-      overBudgetCount: acc.overBudgetCount + (d.riskStatus === 'over_budget' ? 1 : 0),
-      watchCount: acc.watchCount + (d.riskStatus === 'watch' ? 1 : 0),
-    }),
-    {
-      allocatedPaise: 0,
-      committedPaise: 0,
-      spentPaise: 0,
-      projectedEndOfQuarterPaise: 0,
-      variancePaise: 0,
-      overBudgetCount: 0,
-      watchCount: 0,
+      const departments = rows
+        .map((r) => computeDepartmentForecast(r, window))
+        .sort((a, b) => b.utilizationPct - a.utilizationPct);
+
+      const totals = departments.reduce(
+        (acc, d) => ({
+          allocatedPaise: acc.allocatedPaise + d.allocatedPaise,
+          committedPaise: acc.committedPaise + d.committedPaise,
+          spentPaise: acc.spentPaise + d.spentPaise,
+          projectedEndOfQuarterPaise: acc.projectedEndOfQuarterPaise + d.projectedEndOfQuarterPaise,
+          variancePaise: acc.variancePaise + d.variancePaise,
+          overBudgetCount: acc.overBudgetCount + (d.riskStatus === 'over_budget' ? 1 : 0),
+          watchCount: acc.watchCount + (d.riskStatus === 'watch' ? 1 : 0),
+        }),
+        {
+          allocatedPaise: 0,
+          committedPaise: 0,
+          spentPaise: 0,
+          projectedEndOfQuarterPaise: 0,
+          variancePaise: 0,
+          overBudgetCount: 0,
+          watchCount: 0,
+        },
+      );
+
+      return { periodWindow: window, totals, departments };
     },
   );
 
-  return ok(c, {
-    periodWindow: window,
-    totals,
-    departments,
-  });
+  c.header('X-Cache', cached ? 'HIT' : 'MISS');
+  return ok(c, payload);
 });
 
 // ============================================================
