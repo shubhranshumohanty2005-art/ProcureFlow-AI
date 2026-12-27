@@ -28,10 +28,10 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
 import { Input, Label, Textarea } from '@/components/ui/input';
+import { DraggableKpiGrid } from '@/components/shared/DraggableKpiGrid';
 import {
   EmptyState,
   ErrorState,
-  KpiCard,
   LoadingState,
   PageHeader,
 } from '@/components/shared/DataStates';
@@ -233,36 +233,43 @@ export function RequestsPage() {
       />
 
       {/* KPI Row */}
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-        <KpiCard
-          label="Total Requested Value"
-          value={formatINRCompact(kpis.totalValuePaise)}
-          sublabel={`${kpis.total} total requests`}
-          icon={<FileText className="h-4 w-4" />}
-          tone="brand"
-        />
-        <KpiCard
-          label="Pending Approval"
-          value={String(kpis.pendingCount)}
-          sublabel="Awaiting approver action"
-          icon={<Clock className="h-4 w-4" />}
-          tone={kpis.pendingCount > 0 ? 'warning' : 'default'}
-        />
-        <KpiCard
-          label="Approved & Active"
-          value={String(kpis.approvedCount)}
-          sublabel="Ready for RFQ or PO"
-          icon={<CheckCircle2 className="h-4 w-4" />}
-          tone="success"
-        />
-        <KpiCard
-          label="Duplicate Warnings"
-          value={String(kpis.duplicateCount)}
-          sublabel="Matched PRs, POs, or spare stock"
-          icon={<AlertTriangle className="h-4 w-4" />}
-          tone={kpis.duplicateCount > 0 ? 'danger' : 'default'}
-        />
-      </div>
+      <DraggableKpiGrid
+        storageKey="pf_kpi_requests"
+        items={[
+          {
+            id: 'pr_total',
+            label: 'Total Requested Value',
+            value: formatINRCompact(kpis.totalValuePaise),
+            sublabel: `${kpis.total} total requests`,
+            icon: <FileText className="h-4 w-4" />,
+            tone: 'brand',
+          },
+          {
+            id: 'pr_pending',
+            label: 'Pending Approval',
+            value: String(kpis.pendingCount),
+            sublabel: 'Awaiting approver action',
+            icon: <Clock className="h-4 w-4" />,
+            tone: kpis.pendingCount > 0 ? 'warning' : 'default',
+          },
+          {
+            id: 'pr_approved',
+            label: 'Approved & Active',
+            value: String(kpis.approvedCount),
+            sublabel: 'Ready for RFQ or PO',
+            icon: <CheckCircle2 className="h-4 w-4" />,
+            tone: 'success',
+          },
+          {
+            id: 'pr_dup',
+            label: 'Duplicate Warnings',
+            value: String(kpis.duplicateCount),
+            sublabel: 'Matched PRs, POs, or spare stock',
+            icon: <AlertTriangle className="h-4 w-4" />,
+            tone: kpis.duplicateCount > 0 ? 'danger' : 'default',
+          },
+        ]}
+      />
 
       {/* Filters */}
       <Card>

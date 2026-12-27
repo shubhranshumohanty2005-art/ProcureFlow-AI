@@ -17,10 +17,10 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
 import { Textarea } from '@/components/ui/input';
+import { DraggableKpiGrid } from '@/components/shared/DraggableKpiGrid';
 import {
   EmptyState,
   ErrorState,
-  KpiCard,
   LoadingState,
   PageHeader,
 } from '@/components/shared/DataStates';
@@ -109,35 +109,42 @@ export function ApprovalsPage() {
         description="Review pending purchase requests with strict anti-self-approval and duplicate checks."
       />
 
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-        <KpiCard
-          label="Pending Approvals"
-          value={String(stats.count)}
-          sublabel="Active steps in queue"
-          icon={<ShieldCheck className="h-4 w-4" />}
-          tone="brand"
-        />
-        <KpiCard
-          label="Aging > 24 Hours"
-          value={String(stats.overdue)}
-          sublabel="Needs attention to avoid delays"
-          icon={<Clock className="h-4 w-4" />}
-          tone={stats.overdue > 0 ? 'warning' : 'success'}
-        />
-        <KpiCard
-          label="Pending Value"
-          value={formatINRCompact(stats.totalValuePaise)}
-          sublabel="Total INR awaiting approval"
-          icon={<Wallet className="h-4 w-4" />}
-        />
-        <KpiCard
-          label="Self-Approval Blocked"
-          value={String(stats.selfBlocked)}
-          sublabel="Policy-enforced separation"
-          icon={<ShieldAlert className="h-4 w-4" />}
-          tone={stats.selfBlocked > 0 ? 'warning' : 'default'}
-        />
-      </div>
+      <DraggableKpiGrid
+        storageKey="pf_kpi_approvals"
+        items={[
+          {
+            id: 'apr_pending',
+            label: 'Pending Approvals',
+            value: String(stats.count),
+            sublabel: 'Active steps in queue',
+            icon: <ShieldCheck className="h-4 w-4" />,
+            tone: 'brand',
+          },
+          {
+            id: 'apr_aging',
+            label: 'Aging > 24 Hours',
+            value: String(stats.overdue),
+            sublabel: 'Needs attention to avoid delays',
+            icon: <Clock className="h-4 w-4" />,
+            tone: stats.overdue > 0 ? 'warning' : 'success',
+          },
+          {
+            id: 'apr_value',
+            label: 'Pending Value',
+            value: formatINRCompact(stats.totalValuePaise),
+            sublabel: 'Total INR awaiting approval',
+            icon: <Wallet className="h-4 w-4" />,
+          },
+          {
+            id: 'apr_self',
+            label: 'Self-Approval Blocked',
+            value: String(stats.selfBlocked),
+            sublabel: 'Policy-enforced separation',
+            icon: <ShieldAlert className="h-4 w-4" />,
+            tone: stats.selfBlocked > 0 ? 'warning' : 'default',
+          },
+        ]}
+      />
 
       {queueQuery.isLoading ? (
         <LoadingState rows={4} />

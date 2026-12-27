@@ -35,10 +35,10 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input, Label } from '@/components/ui/input';
+import { DraggableKpiGrid } from '@/components/shared/DraggableKpiGrid';
 import {
   EmptyState,
   ErrorState,
-  KpiCard,
   LoadingState,
   PageHeader,
 } from '@/components/shared/DataStates';
@@ -349,36 +349,43 @@ export function VendorsPage() {
       />
 
       {/* KPI Strip */}
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-        <KpiCard
-          label="Active Vendors"
-          value={String(kpis.active)}
-          sublabel={`${kpis.total} total suppliers`}
-          icon={<Building2 className="h-4 w-4" />}
-          tone="brand"
-        />
-        <KpiCard
-          label="Avg Quality Score"
-          value={`${kpis.avgQuality}/100`}
-          sublabel="Weighted supplier reliability"
-          icon={<ShieldCheck className="h-4 w-4" />}
-          tone="success"
-        />
-        <KpiCard
-          label="High / Critical Risk"
-          value={String(kpis.highRisk)}
-          sublabel="Requires review before PO"
-          icon={<AlertTriangle className="h-4 w-4" />}
-          tone={kpis.highRisk > 0 ? 'danger' : 'default'}
-        />
-        <KpiCard
-          label="Unverified Bank Accounts"
-          value={String(kpis.unverifiedBank)}
-          sublabel="Pending out-of-band check"
-          icon={<Landmark className="h-4 w-4" />}
-          tone={kpis.unverifiedBank > 0 ? 'warning' : 'success'}
-        />
-      </div>
+      <DraggableKpiGrid
+        storageKey="pf_kpi_vendors"
+        items={[
+          {
+            id: 'vnd_active',
+            label: 'Active Vendors',
+            value: String(kpis.active),
+            sublabel: `${kpis.total} total suppliers`,
+            icon: <Building2 className="h-4 w-4" />,
+            tone: 'brand',
+          },
+          {
+            id: 'vnd_quality',
+            label: 'Avg Quality Score',
+            value: `${kpis.avgQuality}/100`,
+            sublabel: 'Weighted supplier reliability',
+            icon: <ShieldCheck className="h-4 w-4" />,
+            tone: 'success',
+          },
+          {
+            id: 'vnd_risk',
+            label: 'High / Critical Risk',
+            value: String(kpis.highRisk),
+            sublabel: 'Requires review before PO',
+            icon: <AlertTriangle className="h-4 w-4" />,
+            tone: kpis.highRisk > 0 ? 'danger' : 'default',
+          },
+          {
+            id: 'vnd_bank',
+            label: 'Unverified Bank Accounts',
+            value: String(kpis.unverifiedBank),
+            sublabel: 'Pending out-of-band check',
+            icon: <Landmark className="h-4 w-4" />,
+            tone: kpis.unverifiedBank > 0 ? 'warning' : 'success',
+          },
+        ]}
+      />
 
       {/* Filters */}
       <Card>

@@ -21,7 +21,8 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
 import { Input, Label } from '@/components/ui/input';
-import { EmptyState, ErrorState, KpiCard, LoadingState, PageHeader } from '@/components/shared/DataStates';
+import { DraggableKpiGrid } from '@/components/shared/DraggableKpiGrid';
+import { EmptyState, ErrorState, LoadingState, PageHeader } from '@/components/shared/DataStates';
 
 interface InventoryRow {
   id: string;
@@ -235,36 +236,43 @@ export function InventoryPage() {
         }
       />
 
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-        <KpiCard
-          label="Tracked SKUs"
-          value={String(kpis.totalSkus)}
-          sublabel="Across all warehouses"
-          icon={<Boxes className="h-4 w-4" />}
-          tone="brand"
-        />
-        <KpiCard
-          label="Below Reorder Point"
-          value={String(kpis.lowStockCount)}
-          sublabel="Action required"
-          icon={<AlertTriangle className="h-4 w-4 text-rose-600" />}
-          tone={kpis.lowStockCount > 0 ? 'danger' : 'success'}
-        />
-        <KpiCard
-          label="Spare Stock Available"
-          value={String(kpis.spareCount)}
-          sublabel="Redistributable surplus"
-          icon={<Sparkles className="h-4 w-4 text-emerald-600" />}
-          tone="success"
-        />
-        <KpiCard
-          label="Est. Reorder Value"
-          value={formatINR(kpis.totalReorderValue, { decimals: false })}
-          sublabel="Low-stock replenishment"
-          icon={<Warehouse className="h-4 w-4" />}
-          tone="warning"
-        />
-      </div>
+      <DraggableKpiGrid
+        storageKey="pf_kpi_inventory"
+        items={[
+          {
+            id: 'inv_skus',
+            label: 'Tracked SKUs',
+            value: String(kpis.totalSkus),
+            sublabel: 'Across all warehouses',
+            icon: <Boxes className="h-4 w-4" />,
+            tone: 'brand',
+          },
+          {
+            id: 'inv_low',
+            label: 'Below Reorder Point',
+            value: String(kpis.lowStockCount),
+            sublabel: 'Action required',
+            icon: <AlertTriangle className="h-4 w-4 text-rose-600" />,
+            tone: kpis.lowStockCount > 0 ? 'danger' : 'success',
+          },
+          {
+            id: 'inv_spare',
+            label: 'Spare Stock Available',
+            value: String(kpis.spareCount),
+            sublabel: 'Redistributable surplus',
+            icon: <Sparkles className="h-4 w-4 text-emerald-600" />,
+            tone: 'success',
+          },
+          {
+            id: 'inv_reorder',
+            label: 'Est. Reorder Value',
+            value: formatINR(kpis.totalReorderValue, { decimals: false }),
+            sublabel: 'Low-stock replenishment',
+            icon: <Warehouse className="h-4 w-4" />,
+            tone: 'warning',
+          },
+        ]}
+      />
 
       <Card>
         <CardContent className="flex flex-col gap-3 p-4 sm:flex-row sm:items-center sm:justify-between">

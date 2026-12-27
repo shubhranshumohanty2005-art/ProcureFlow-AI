@@ -19,10 +19,10 @@ import {
 } from 'recharts';
 import { formatINR, formatINRCompact, paiseToRupees } from '@shared/money.ts';
 import { api } from '@/lib/api';
+import { DraggableKpiGrid } from '@/components/shared/DraggableKpiGrid';
 import {
   EmptyState,
   ErrorState,
-  KpiCard,
   LoadingState,
   PageHeader,
 } from '@/components/shared/DataStates';
@@ -128,39 +128,50 @@ export function ForecastingPage() {
         description={`Quarter day ${data.periodWindow.daysElapsed} of ${data.periodWindow.totalDays} (${data.periodWindow.daysRemaining} days remaining). Projected from actual daily burn rate + open commitments.`}
       />
 
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-        <KpiCard
-          label="Total Allocated"
-          value={formatINRCompact(data.totals.allocatedPaise)}
-          sublabel={`${data.departments.length} departments`}
-          icon={<IndianRupee className="h-4 w-4" />}
-          tone="brand"
-        />
-        <KpiCard
-          label="Spent + Committed"
-          value={formatINRCompact(data.totals.spentPaise + data.totals.committedPaise)}
-          sublabel={`${formatINRCompact(data.totals.committedPaise)} committed`}
-          icon={<CalendarClock className="h-4 w-4" />}
-        />
-        <KpiCard
-          label="Projected EOQ Spend"
-          value={formatINRCompact(data.totals.projectedEndOfQuarterPaise)}
-          sublabel={
-            data.totals.variancePaise > 0
-              ? `Overrun: +${formatINRCompact(data.totals.variancePaise)}`
-              : `Under budget by ${formatINRCompact(Math.abs(data.totals.variancePaise))}`
-          }
-          icon={<TrendingUp className="h-4 w-4" />}
-          tone={data.totals.variancePaise > 0 ? 'danger' : 'success'}
-        />
-        <KpiCard
-          label="At-Risk Departments"
-          value={`${data.totals.overBudgetCount} over / ${data.totals.watchCount} watch`}
-          sublabel="Flagged against threshold"
-          icon={<AlertTriangle className="h-4 w-4" />}
-          tone={data.totals.overBudgetCount > 0 ? 'danger' : data.totals.watchCount > 0 ? 'warning' : 'success'}
-        />
-      </div>
+      <DraggableKpiGrid
+        storageKey="pf_kpi_forecasting"
+        items={[
+          {
+            id: 'fc_alloc',
+            label: 'Total Allocated',
+            value: formatINRCompact(data.totals.allocatedPaise),
+            sublabel: `${data.departments.length} departments`,
+            icon: <IndianRupee className="h-4 w-4" />,
+            tone: 'brand',
+          },
+          {
+            id: 'fc_spent',
+            label: 'Spent + Committed',
+            value: formatINRCompact(data.totals.spentPaise + data.totals.committedPaise),
+            sublabel: `${formatINRCompact(data.totals.committedPaise)} committed`,
+            icon: <CalendarClock className="h-4 w-4" />,
+          },
+          {
+            id: 'fc_proj',
+            label: 'Projected EOQ Spend',
+            value: formatINRCompact(data.totals.projectedEndOfQuarterPaise),
+            sublabel:
+              data.totals.variancePaise > 0
+                ? `Overrun: +${formatINRCompact(data.totals.variancePaise)}`
+                : `Under budget by ${formatINRCompact(Math.abs(data.totals.variancePaise))}`,
+            icon: <TrendingUp className="h-4 w-4" />,
+            tone: data.totals.variancePaise > 0 ? 'danger' : 'success',
+          },
+          {
+            id: 'fc_risk',
+            label: 'At-Risk Departments',
+            value: `${data.totals.overBudgetCount} over / ${data.totals.watchCount} watch`,
+            sublabel: 'Flagged against threshold',
+            icon: <AlertTriangle className="h-4 w-4" />,
+            tone:
+              data.totals.overBudgetCount > 0
+                ? 'danger'
+                : data.totals.watchCount > 0
+                  ? 'warning'
+                  : 'success',
+          },
+        ]}
+      />
 
       <Card>
         <CardHeader>

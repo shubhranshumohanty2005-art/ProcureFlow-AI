@@ -20,10 +20,10 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input, Label } from '@/components/ui/input';
+import { DraggableKpiGrid } from '@/components/shared/DraggableKpiGrid';
 import {
   EmptyState,
   ErrorState,
-  KpiCard,
   LoadingState,
   PageHeader,
 } from '@/components/shared/DataStates';
@@ -207,34 +207,41 @@ export function BudgetsPage() {
         ) : (
           <div className="space-y-6">
             {budgetData && (
-              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-                <KpiCard
-                  label="Total Allocated"
-                  value={formatINRCompact(budgetData.summary.totalAllocatedPaise)}
-                  sublabel={`${budgetData.budgets.length} budget periods`}
-                  icon={<Wallet className="h-4 w-4" />}
-                  tone="brand"
-                />
-                <KpiCard
-                  label="Spent + Committed"
-                  value={formatINRCompact(
-                    budgetData.summary.totalSpentPaise + budgetData.summary.totalCommittedPaise,
-                  )}
-                  sublabel={`${budgetData.summary.overallUtilizationPct}% overall utilization`}
-                />
-                <KpiCard
-                  label="Available Remaining"
-                  value={formatINRCompact(budgetData.summary.totalRemainingPaise)}
-                  tone={budgetData.summary.totalRemainingPaise < 0 ? 'danger' : 'success'}
-                />
-                <KpiCard
-                  label="Threshold Alerts"
-                  value={String(budgetData.summary.alertCount)}
-                  sublabel="At or above alert threshold"
-                  icon={<AlertTriangle className="h-4 w-4" />}
-                  tone={budgetData.summary.alertCount > 0 ? 'warning' : 'success'}
-                />
-              </div>
+              <DraggableKpiGrid
+                storageKey="pf_kpi_budgets"
+                items={[
+                  {
+                    id: 'bdg_alloc',
+                    label: 'Total Allocated',
+                    value: formatINRCompact(budgetData.summary.totalAllocatedPaise),
+                    sublabel: `${budgetData.budgets.length} budget periods`,
+                    icon: <Wallet className="h-4 w-4" />,
+                    tone: 'brand',
+                  },
+                  {
+                    id: 'bdg_spent',
+                    label: 'Spent + Committed',
+                    value: formatINRCompact(
+                      budgetData.summary.totalSpentPaise + budgetData.summary.totalCommittedPaise,
+                    ),
+                    sublabel: `${budgetData.summary.overallUtilizationPct}% overall utilization`,
+                  },
+                  {
+                    id: 'bdg_avail',
+                    label: 'Available Remaining',
+                    value: formatINRCompact(budgetData.summary.totalRemainingPaise),
+                    tone: budgetData.summary.totalRemainingPaise < 0 ? 'danger' : 'success',
+                  },
+                  {
+                    id: 'bdg_alerts',
+                    label: 'Threshold Alerts',
+                    value: String(budgetData.summary.alertCount),
+                    sublabel: 'At or above alert threshold',
+                    icon: <AlertTriangle className="h-4 w-4" />,
+                    tone: budgetData.summary.alertCount > 0 ? 'warning' : 'success',
+                  },
+                ]}
+              />
             )}
 
             {!budgetData || budgetData.budgets.length === 0 ? (

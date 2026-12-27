@@ -3,6 +3,7 @@ import { useQuery } from '@tanstack/react-query';
 import { ChevronLeft, ChevronRight, History, Search, ShieldCheck } from 'lucide-react';
 import { api } from '@/lib/api';
 import { PageHeader, LoadingState, EmptyState, ErrorState } from '@/components/shared/DataStates';
+import { DraggableKpiGrid } from '@/components/shared/DraggableKpiGrid';
 import { Card, CardContent } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -85,6 +86,34 @@ export function AuditLogPage() {
             Append-Only
           </Badge>
         }
+      />
+
+      <DraggableKpiGrid
+        storageKey="pf_kpi_audit"
+        maxColumns={3}
+        rowAspect={0.5}
+        items={[
+          {
+            id: 'aud_rows',
+            label: 'Entries on Page',
+            value: String(rows.length),
+            sublabel: hasMore ? 'More records available' : 'End of matching log',
+            tone: 'brand',
+          },
+          {
+            id: 'aud_filter',
+            label: 'Active Filter',
+            value: entityType || 'All',
+            sublabel: search.trim() ? `Search: "${search.trim()}"` : 'Showing all events',
+          },
+          {
+            id: 'aud_mode',
+            label: 'Integrity Mode',
+            value: 'Append-Only',
+            sublabel: 'Server-recorded history',
+            tone: 'success',
+          },
+        ]}
       />
 
       <Card>

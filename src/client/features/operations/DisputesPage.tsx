@@ -21,7 +21,8 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
 import { Input, Label, Textarea } from '@/components/ui/input';
-import { EmptyState, ErrorState, KpiCard, LoadingState, PageHeader } from '@/components/shared/DataStates';
+import { DraggableKpiGrid } from '@/components/shared/DraggableKpiGrid';
+import { EmptyState, ErrorState, LoadingState, PageHeader } from '@/components/shared/DataStates';
 
 interface DisputeFollowUp {
   id: string;
@@ -215,36 +216,43 @@ export function DisputesPage() {
         }
       />
 
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-        <KpiCard
-          label="Open Cases"
-          value={String(kpis.activeCount)}
-          sublabel="Awaiting resolution"
-          icon={<Scale className="h-4 w-4" />}
-          tone="brand"
-        />
-        <KpiCard
-          label="Overdue Follow-Ups"
-          value={String(kpis.overdue)}
-          sublabel="Past scheduled check-in"
-          icon={<AlertCircle className="h-4 w-4 text-rose-600" />}
-          tone={kpis.overdue > 0 ? 'danger' : 'default'}
-        />
-        <KpiCard
-          label="Active Claim Value"
-          value={formatINR(kpis.totalClaimed, { decimals: false })}
-          sublabel="Pending vendor credit"
-          icon={<Clock className="h-4 w-4 text-amber-600" />}
-          tone="warning"
-        />
-        <KpiCard
-          label="Credits Recovered"
-          value={formatINR(kpis.totalRecovered, { decimals: false })}
-          sublabel="Credit notes issued"
-          icon={<CheckCircle2 className="h-4 w-4 text-emerald-600" />}
-          tone="success"
-        />
-      </div>
+      <DraggableKpiGrid
+        storageKey="pf_kpi_disputes"
+        items={[
+          {
+            id: 'dsp_open',
+            label: 'Open Cases',
+            value: String(kpis.activeCount),
+            sublabel: 'Awaiting resolution',
+            icon: <Scale className="h-4 w-4" />,
+            tone: 'brand',
+          },
+          {
+            id: 'dsp_overdue',
+            label: 'Overdue Follow-Ups',
+            value: String(kpis.overdue),
+            sublabel: 'Past scheduled check-in',
+            icon: <AlertCircle className="h-4 w-4 text-rose-600" />,
+            tone: kpis.overdue > 0 ? 'danger' : 'default',
+          },
+          {
+            id: 'dsp_claimed',
+            label: 'Active Claim Value',
+            value: formatINR(kpis.totalClaimed, { decimals: false }),
+            sublabel: 'Pending vendor credit',
+            icon: <Clock className="h-4 w-4 text-amber-600" />,
+            tone: 'warning',
+          },
+          {
+            id: 'dsp_recovered',
+            label: 'Credits Recovered',
+            value: formatINR(kpis.totalRecovered, { decimals: false }),
+            sublabel: 'Credit notes issued',
+            icon: <CheckCircle2 className="h-4 w-4 text-emerald-600" />,
+            tone: 'success',
+          },
+        ]}
+      />
 
       <Card>
         <CardContent className="flex flex-wrap gap-1.5 p-4">

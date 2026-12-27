@@ -23,6 +23,7 @@ import {
 import { api } from '@/lib/api';
 import { useAuth } from '@/app/AuthProvider';
 import { EmptyState, ErrorState, LoadingState, PageHeader } from '@/components/shared/DataStates';
+import { DraggableKpiGrid } from '@/components/shared/DraggableKpiGrid';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
@@ -246,6 +247,35 @@ export function NotificationsPage() {
             <Badge variant="success">All caught up</Badge>
           )
         }
+      />
+
+      <DraggableKpiGrid
+        storageKey="pf_kpi_notifications"
+        maxColumns={3}
+        rowAspect={0.5}
+        items={[
+          {
+            id: 'ntf_unread',
+            label: 'Unread Alerts',
+            value: String(unreadCount),
+            sublabel: unreadCount > 0 ? 'Needs review' : 'All caught up',
+            tone: unreadCount > 0 ? 'warning' : 'success',
+          },
+          {
+            id: 'ntf_total',
+            label: 'Loaded Alerts',
+            value: String(notificationsQuery.data?.items.length ?? 0),
+            sublabel: 'Latest notification feed',
+            tone: 'brand',
+          },
+          {
+            id: 'ntf_tg',
+            label: 'Telegram Bot',
+            value: telegramQuery.data?.isLinked ? 'Linked' : 'Not linked',
+            sublabel: telegramQuery.data?.isLinked ? 'Instant alerts active' : 'Optional channel',
+            tone: telegramQuery.data?.isLinked ? 'success' : 'default',
+          },
+        ]}
       />
 
       <Tabs.Root defaultValue="feed" className="space-y-5">

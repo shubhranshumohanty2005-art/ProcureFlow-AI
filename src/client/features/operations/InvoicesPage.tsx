@@ -27,6 +27,7 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input, Label, Textarea } from '@/components/ui/input';
 import { EmptyState, ErrorState, LoadingState, PageHeader } from '@/components/shared/DataStates';
+import { DraggableKpiGrid } from '@/components/shared/DraggableKpiGrid';
 
 interface InvoiceSummary {
   id: string;
@@ -457,6 +458,42 @@ export function InvoicesPage() {
             <Badge variant="outline">Read-only ({role})</Badge>
           )
         }
+      />
+
+      <DraggableKpiGrid
+        storageKey="pf_kpi_invoices"
+        rowAspect={0.54}
+        items={[
+          {
+            id: 'inv_q_total',
+            label: 'Total Invoices',
+            value: String((listQuery.data ?? []).length),
+            sublabel: `${filteredList.length} shown with filter`,
+            tone: 'brand',
+          },
+          {
+            id: 'inv_q_flagged',
+            label: 'Flagged',
+            value: String((listQuery.data ?? []).filter((i) => i.status === 'flagged').length),
+            sublabel: 'Needs human review',
+            tone: (listQuery.data ?? []).some((i) => i.status === 'flagged') ? 'danger' : 'success',
+          },
+          {
+            id: 'inv_q_matched',
+            label: 'Matched',
+            value: String((listQuery.data ?? []).filter((i) => i.status === 'matched').length),
+            sublabel: 'Passed 3-way match',
+            tone: 'success',
+          },
+          {
+            id: 'inv_q_approved',
+            label: 'Ready / Paid',
+            value: String(
+              (listQuery.data ?? []).filter((i) => i.status === 'approved_to_pay' || i.status === 'paid').length,
+            ),
+            sublabel: 'Cleared for payout',
+          },
+        ]}
       />
 
       {/* Split-screen workspace */}

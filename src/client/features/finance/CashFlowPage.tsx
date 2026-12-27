@@ -13,10 +13,10 @@ import {
 import { formatINRCompact } from '@shared/money.ts';
 import { api } from '@/lib/api';
 import { formatDateIN } from '@/lib/utils';
+import { DraggableKpiGrid } from '@/components/shared/DraggableKpiGrid';
 import {
   EmptyState,
   ErrorState,
-  KpiCard,
   LoadingState,
   PageHeader,
 } from '@/components/shared/DataStates';
@@ -155,35 +155,42 @@ export function CashFlowPage() {
         description={`Rolling 90-day view (${formatDateIN(data.windowStart)} – ${formatDateIN(data.windowEnd)}) covering payouts, due dates, early-pay cutoffs, and contract renewals.`}
       />
 
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-        <KpiCard
-          label="Due Next 30 Days"
-          value={formatINRCompact(data.summary.dueNext30Paise)}
-          sublabel={`${formatINRCompact(data.summary.dueNext7Paise)} in next 7 days`}
-          icon={<Clock className="h-4 w-4" />}
-          tone="warning"
-        />
-        <KpiCard
-          label="Due Next 60 Days"
-          value={formatINRCompact(data.summary.dueNext60Paise)}
-          sublabel="Scheduled + unpaid payables"
-          icon={<IndianRupee className="h-4 w-4" />}
-          tone="brand"
-        />
-        <KpiCard
-          label="Paid (Last 30 Days)"
-          value={formatINRCompact(data.summary.paidLast30Paise)}
-          sublabel="Settled outflows"
-          icon={<CheckCircle2 className="h-4 w-4" />}
-          tone="success"
-        />
-        <KpiCard
-          label="Early-Pay Savings Window"
-          value={formatINRCompact(data.summary.earlyPaySavingsWindowPaise)}
-          sublabel={`${data.summary.expiringContractsCount} contract(s) expiring`}
-          icon={<BadgePercent className="h-4 w-4" />}
-        />
-      </div>
+      <DraggableKpiGrid
+        storageKey="pf_kpi_cash_flow"
+        items={[
+          {
+            id: 'cf_due_30',
+            label: 'Due Next 30 Days',
+            value: formatINRCompact(data.summary.dueNext30Paise),
+            sublabel: `${formatINRCompact(data.summary.dueNext7Paise)} in next 7 days`,
+            icon: <Clock className="h-4 w-4" />,
+            tone: 'warning',
+          },
+          {
+            id: 'cf_due_60',
+            label: 'Due Next 60 Days',
+            value: formatINRCompact(data.summary.dueNext60Paise),
+            sublabel: 'Scheduled + unpaid payables',
+            icon: <IndianRupee className="h-4 w-4" />,
+            tone: 'brand',
+          },
+          {
+            id: 'cf_paid_30',
+            label: 'Paid (Last 30 Days)',
+            value: formatINRCompact(data.summary.paidLast30Paise),
+            sublabel: 'Settled outflows',
+            icon: <CheckCircle2 className="h-4 w-4" />,
+            tone: 'success',
+          },
+          {
+            id: 'cf_savings',
+            label: 'Early-Pay Savings Window',
+            value: formatINRCompact(data.summary.earlyPaySavingsWindowPaise),
+            sublabel: `${data.summary.expiringContractsCount} contract(s) expiring`,
+            icon: <BadgePercent className="h-4 w-4" />,
+          },
+        ]}
+      />
 
       {/* Filter legend */}
       <div className="flex flex-wrap items-center gap-2">

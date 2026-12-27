@@ -17,7 +17,8 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
 import { Label, Textarea } from '@/components/ui/input';
-import { EmptyState, ErrorState, KpiCard, LoadingState, PageHeader } from '@/components/shared/DataStates';
+import { DraggableKpiGrid } from '@/components/shared/DraggableKpiGrid';
+import { EmptyState, ErrorState, LoadingState, PageHeader } from '@/components/shared/DataStates';
 
 interface FraudAlertItem {
   id: string;
@@ -108,37 +109,47 @@ export function FraudAlertsPage() {
         description="Deterministic monitoring for duplicate invoices, vendor bank changes, split POs, price anomalies, and round-sum billing."
       />
 
-      <div className="grid grid-cols-2 gap-4 lg:grid-cols-5">
-        <KpiCard
-          label="Critical Open"
-          value={String(kpis.critical)}
-          icon={<AlertOctagon className="h-4 w-4 text-rose-600" />}
-          tone={kpis.critical > 0 ? 'danger' : 'default'}
-        />
-        <KpiCard
-          label="High Open"
-          value={String(kpis.high)}
-          icon={<AlertTriangle className="h-4 w-4 text-orange-600" />}
-          tone={kpis.high > 0 ? 'warning' : 'default'}
-        />
-        <KpiCard
-          label="Medium Open"
-          value={String(kpis.medium)}
-          icon={<ShieldAlert className="h-4 w-4 text-amber-600" />}
-          tone="warning"
-        />
-        <KpiCard
-          label="Low Open"
-          value={String(kpis.low)}
-          icon={<ShieldAlert className="h-4 w-4 text-muted" />}
-        />
-        <KpiCard
-          label="Resolved"
-          value={String(kpis.resolved)}
-          icon={<ShieldCheck className="h-4 w-4 text-emerald-600" />}
-          tone="success"
-        />
-      </div>
+      <DraggableKpiGrid
+        storageKey="pf_kpi_fraud"
+        maxColumns={5}
+        cellSize={190}
+        items={[
+          {
+            id: 'fr_critical',
+            label: 'Critical Open',
+            value: String(kpis.critical),
+            icon: <AlertOctagon className="h-4 w-4 text-rose-600" />,
+            tone: kpis.critical > 0 ? 'danger' : 'default',
+          },
+          {
+            id: 'fr_high',
+            label: 'High Open',
+            value: String(kpis.high),
+            icon: <AlertTriangle className="h-4 w-4 text-orange-600" />,
+            tone: kpis.high > 0 ? 'warning' : 'default',
+          },
+          {
+            id: 'fr_medium',
+            label: 'Medium Open',
+            value: String(kpis.medium),
+            icon: <ShieldAlert className="h-4 w-4 text-amber-600" />,
+            tone: 'warning',
+          },
+          {
+            id: 'fr_low',
+            label: 'Low Open',
+            value: String(kpis.low),
+            icon: <ShieldAlert className="h-4 w-4 text-muted" />,
+          },
+          {
+            id: 'fr_resolved',
+            label: 'Resolved',
+            value: String(kpis.resolved),
+            icon: <ShieldCheck className="h-4 w-4 text-emerald-600" />,
+            tone: 'success',
+          },
+        ]}
+      />
 
       {/* Filters */}
       <Card>

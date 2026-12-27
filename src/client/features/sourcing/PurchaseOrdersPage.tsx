@@ -21,10 +21,10 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
+import { DraggableKpiGrid } from '@/components/shared/DraggableKpiGrid';
 import {
   EmptyState,
   ErrorState,
-  KpiCard,
   LoadingState,
   PageHeader,
 } from '@/components/shared/DataStates';
@@ -175,36 +175,43 @@ export function PurchaseOrdersPage() {
       />
 
       {/* KPIs */}
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-        <KpiCard
-          label="Open POs"
-          value={String(kpis.open)}
-          sublabel="In progress or awaiting receipt"
-          icon={<ShoppingBag className="h-4 w-4" />}
-          tone="brand"
-        />
-        <KpiCard
-          label="Committed PO Value"
-          value={formatINRCompact(kpis.totalValue)}
-          sublabel="Excludes cancelled orders"
-          icon={<Package className="h-4 w-4" />}
-          tone="success"
-        />
-        <KpiCard
-          label="Awaiting Ack."
-          value={String(kpis.awaitingAck)}
-          sublabel="Issued, pending vendor confirm"
-          icon={<ClipboardCheck className="h-4 w-4" />}
-          tone={kpis.awaitingAck > 0 ? 'warning' : 'default'}
-        />
-        <KpiCard
-          label="Split-Order Warnings"
-          value={String(kpis.splitFlagged)}
-          sublabel="POs crossing ₹2L within 7 days"
-          icon={<Split className="h-4 w-4" />}
-          tone={kpis.splitFlagged > 0 ? 'danger' : 'default'}
-        />
-      </div>
+      <DraggableKpiGrid
+        storageKey="pf_kpi_purchase_orders"
+        items={[
+          {
+            id: 'po_open',
+            label: 'Open POs',
+            value: String(kpis.open),
+            sublabel: 'In progress or awaiting receipt',
+            icon: <ShoppingBag className="h-4 w-4" />,
+            tone: 'brand',
+          },
+          {
+            id: 'po_value',
+            label: 'Committed PO Value',
+            value: formatINRCompact(kpis.totalValue),
+            sublabel: 'Excludes cancelled orders',
+            icon: <Package className="h-4 w-4" />,
+            tone: 'success',
+          },
+          {
+            id: 'po_ack',
+            label: 'Awaiting Ack.',
+            value: String(kpis.awaitingAck),
+            sublabel: 'Issued, pending vendor confirm',
+            icon: <ClipboardCheck className="h-4 w-4" />,
+            tone: kpis.awaitingAck > 0 ? 'warning' : 'default',
+          },
+          {
+            id: 'po_split',
+            label: 'Split-Order Warnings',
+            value: String(kpis.splitFlagged),
+            sublabel: 'POs crossing ₹2L within 7 days',
+            icon: <Split className="h-4 w-4" />,
+            tone: kpis.splitFlagged > 0 ? 'danger' : 'default',
+          },
+        ]}
+      />
 
       {/* Filters */}
       <Card>

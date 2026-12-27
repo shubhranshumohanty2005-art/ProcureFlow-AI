@@ -19,6 +19,7 @@ import { ROLES, ROLE_LABELS, type Role } from '@shared/constants.ts';
 import { api } from '@/lib/api';
 import { useAuth } from '@/app/AuthProvider';
 import { PageHeader, LoadingState, EmptyState, ErrorState } from '@/components/shared/DataStates';
+import { DraggableKpiGrid } from '@/components/shared/DraggableKpiGrid';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -253,6 +254,40 @@ export function SettingsPage() {
         title="Workspace Settings"
         description="Manage organization profile, departments, multi-tenant switching, team members, and role-based invites."
         badge={<Badge variant="brand">{user?.activeOrg?.currency ?? 'INR'}</Badge>}
+      />
+
+      <DraggableKpiGrid
+        storageKey="pf_kpi_settings"
+        rowAspect={0.55}
+        items={[
+          {
+            id: 'set_members',
+            label: 'Team Members',
+            value: String(members.length),
+            sublabel: `${members.filter((m) => m.status === 'active').length} active accounts`,
+            tone: 'brand',
+          },
+          {
+            id: 'set_admins',
+            label: 'Active Admins',
+            value: String(activeAdminCount),
+            sublabel: 'Workspace administrators',
+            tone: 'success',
+          },
+          {
+            id: 'set_invites',
+            label: 'Pending Invites',
+            value: String(invites.length),
+            sublabel: 'Awaiting acceptance',
+            tone: invites.length > 0 ? 'warning' : 'default',
+          },
+          {
+            id: 'set_orgs',
+            label: 'Organizations',
+            value: String(user?.memberships.length ?? 0),
+            sublabel: `Active: ${user?.activeOrg?.name ?? '—'}`,
+          },
+        ]}
       />
 
       <div className="grid gap-6 lg:grid-cols-3">

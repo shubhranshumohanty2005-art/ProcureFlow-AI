@@ -21,7 +21,8 @@ import {
 import { DEFAULT_CATEGORIES } from '@shared/constants.ts';
 import { formatINR, formatINRCompact, paiseToRupees, rupeesToPaise } from '@shared/money.ts';
 import { api } from '@/lib/api';
-import { ErrorState, KpiCard, PageHeader } from '@/components/shared/DataStates';
+import { DraggableKpiGrid } from '@/components/shared/DraggableKpiGrid';
+import { ErrorState, PageHeader } from '@/components/shared/DataStates';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input, Label } from '@/components/ui/input';
@@ -336,29 +337,40 @@ export function SimulatorPage() {
           )}
           {result && (
             <>
-              <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-                <KpiCard
-                  label={result.delta.netSavingsPaise >= 0 ? 'Net Annual Savings' : 'Additional Cost'}
-                  value={formatINRCompact(Math.abs(result.delta.netSavingsPaise))}
-                  delta={result.delta.savingsPct}
-                  icon={<TrendingDown className="h-4 w-4" />}
-                  tone={result.delta.netSavingsPaise >= 0 ? 'success' : 'danger'}
-                />
-                <KpiCard
-                  label="Cash / WC Impact"
-                  value={`${result.delta.cashFlowImpactPaise >= 0 ? '+' : ''}${formatINRCompact(result.delta.cashFlowImpactPaise)}`}
-                  sublabel={result.delta.cashFlowImpactPaise >= 0 ? 'Working capital freed' : 'Extra cash tied up'}
-                  icon={<Wallet className="h-4 w-4" />}
-                  tone={result.delta.cashFlowImpactPaise >= 0 ? 'success' : 'warning'}
-                />
-                <KpiCard
-                  label="Carbon Delta (Est.)"
-                  value={`${result.delta.carbonDeltaKgCo2e > 0 ? '+' : ''}${result.delta.carbonDeltaKgCo2e} kg`}
-                  sublabel="Rough spend-based CO2e"
-                  icon={<Leaf className="h-4 w-4" />}
-                  tone={result.delta.carbonDeltaKgCo2e <= 0 ? 'success' : 'warning'}
-                />
-              </div>
+              <DraggableKpiGrid
+                storageKey="pf_kpi_simulator"
+                maxColumns={3}
+                items={[
+                  {
+                    id: 'sim_net',
+                    label:
+                      result.delta.netSavingsPaise >= 0 ? 'Net Annual Savings' : 'Additional Cost',
+                    value: formatINRCompact(Math.abs(result.delta.netSavingsPaise)),
+                    delta: result.delta.savingsPct,
+                    icon: <TrendingDown className="h-4 w-4" />,
+                    tone: result.delta.netSavingsPaise >= 0 ? 'success' : 'danger',
+                  },
+                  {
+                    id: 'sim_wc',
+                    label: 'Cash / WC Impact',
+                    value: `${result.delta.cashFlowImpactPaise >= 0 ? '+' : ''}${formatINRCompact(result.delta.cashFlowImpactPaise)}`,
+                    sublabel:
+                      result.delta.cashFlowImpactPaise >= 0
+                        ? 'Working capital freed'
+                        : 'Extra cash tied up',
+                    icon: <Wallet className="h-4 w-4" />,
+                    tone: result.delta.cashFlowImpactPaise >= 0 ? 'success' : 'warning',
+                  },
+                  {
+                    id: 'sim_carbon',
+                    label: 'Carbon Delta (Est.)',
+                    value: `${result.delta.carbonDeltaKgCo2e > 0 ? '+' : ''}${result.delta.carbonDeltaKgCo2e} kg`,
+                    sublabel: 'Rough spend-based CO2e',
+                    icon: <Leaf className="h-4 w-4" />,
+                    tone: result.delta.carbonDeltaKgCo2e <= 0 ? 'success' : 'warning',
+                  },
+                ]}
+              />
 
               <Card>
                 <CardHeader className="flex flex-row items-center justify-between space-y-0">

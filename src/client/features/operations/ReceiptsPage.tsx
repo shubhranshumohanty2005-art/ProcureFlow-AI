@@ -19,7 +19,8 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
 import { Input, Label, Textarea } from '@/components/ui/input';
-import { EmptyState, ErrorState, KpiCard, LoadingState, PageHeader } from '@/components/shared/DataStates';
+import { DraggableKpiGrid } from '@/components/shared/DraggableKpiGrid';
+import { EmptyState, ErrorState, LoadingState, PageHeader } from '@/components/shared/DataStates';
 
 interface GrnLine {
   id: string;
@@ -254,36 +255,43 @@ export function ReceiptsPage() {
         }
       />
 
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-        <KpiCard
-          label="Total GRNs"
-          value={String(kpis.total)}
-          sublabel="All recorded deliveries"
-          icon={<ClipboardCheck className="h-4 w-4" />}
-          tone="brand"
-        />
-        <KpiCard
-          label="Confirmed Clean"
-          value={String(kpis.confirmed)}
-          sublabel="100% received in good condition"
-          icon={<CheckCircle2 className="h-4 w-4 text-emerald-600" />}
-          tone="success"
-        />
-        <KpiCard
-          label="Partial Deliveries"
-          value={String(kpis.partial)}
-          sublabel="Awaiting remaining balance"
-          icon={<Truck className="h-4 w-4 text-amber-600" />}
-          tone="warning"
-        />
-        <KpiCard
-          label="Discrepancies"
-          value={String(kpis.discrepancy)}
-          sublabel={`${kpis.rejectedUnits} rejected unit(s)`}
-          icon={<AlertTriangle className="h-4 w-4 text-rose-600" />}
-          tone={kpis.discrepancy > 0 ? 'danger' : 'default'}
-        />
-      </div>
+      <DraggableKpiGrid
+        storageKey="pf_kpi_receipts"
+        items={[
+          {
+            id: 'grn_total',
+            label: 'Total GRNs',
+            value: String(kpis.total),
+            sublabel: 'All recorded deliveries',
+            icon: <ClipboardCheck className="h-4 w-4" />,
+            tone: 'brand',
+          },
+          {
+            id: 'grn_clean',
+            label: 'Confirmed Clean',
+            value: String(kpis.confirmed),
+            sublabel: '100% received in good condition',
+            icon: <CheckCircle2 className="h-4 w-4 text-emerald-600" />,
+            tone: 'success',
+          },
+          {
+            id: 'grn_partial',
+            label: 'Partial Deliveries',
+            value: String(kpis.partial),
+            sublabel: 'Awaiting remaining balance',
+            icon: <Truck className="h-4 w-4 text-amber-600" />,
+            tone: 'warning',
+          },
+          {
+            id: 'grn_disc',
+            label: 'Discrepancies',
+            value: String(kpis.discrepancy),
+            sublabel: `${kpis.rejectedUnits} rejected unit(s)`,
+            icon: <AlertTriangle className="h-4 w-4 text-rose-600" />,
+            tone: kpis.discrepancy > 0 ? 'danger' : 'default',
+          },
+        ]}
+      />
 
       {/* Filters */}
       <Card>

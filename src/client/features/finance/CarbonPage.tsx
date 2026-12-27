@@ -22,10 +22,10 @@ import { toast } from 'sonner';
 import { formatINRCompact } from '@shared/money.ts';
 import { api } from '@/lib/api';
 import { useAuth } from '@/app/AuthProvider';
+import { DraggableKpiGrid } from '@/components/shared/DraggableKpiGrid';
 import {
   EmptyState,
   ErrorState,
-  KpiCard,
   LoadingState,
   PageHeader,
 } from '@/components/shared/DataStates';
@@ -171,34 +171,41 @@ export function CarbonPage() {
         </div>
       </div>
 
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-        <KpiCard
-          label="Est. Emissions (Total)"
-          value={`${data.totalTonnesCo2e} tCO2e`}
-          sublabel={`${data.totalKgCo2e.toLocaleString('en-IN')} kg CO2e`}
-          icon={<Leaf className="h-4 w-4" />}
-          tone="warning"
-        />
-        <KpiCard
-          label="Emission Intensity"
-          value={`${data.avgIntensityKgPerLakhInr} kg`}
-          sublabel="per ₹1 Lakh of spend"
-          icon={<Scale className="h-4 w-4" />}
-        />
-        <KpiCard
-          label="Spend Covered"
-          value={formatINRCompact(data.totalSpendPaise)}
-          sublabel={`${data.invoiceCount} approved/paid invoices`}
-          icon={<Factory className="h-4 w-4" />}
-          tone="brand"
-        />
-        <KpiCard
-          label="Editable Factors"
-          value={String(data.factors.length)}
-          sublabel={`${data.factors.filter((f) => f.isCustom).length} custom org override(s)`}
-          icon={<Edit3 className="h-4 w-4" />}
-        />
-      </div>
+      <DraggableKpiGrid
+        storageKey="pf_kpi_carbon"
+        items={[
+          {
+            id: 'carbon_total',
+            label: 'Est. Emissions (Total)',
+            value: `${data.totalTonnesCo2e} tCO2e`,
+            sublabel: `${data.totalKgCo2e.toLocaleString('en-IN')} kg CO2e`,
+            icon: <Leaf className="h-4 w-4" />,
+            tone: 'warning',
+          },
+          {
+            id: 'carbon_intensity',
+            label: 'Emission Intensity',
+            value: `${data.avgIntensityKgPerLakhInr} kg`,
+            sublabel: 'per ₹1 Lakh of spend',
+            icon: <Scale className="h-4 w-4" />,
+          },
+          {
+            id: 'carbon_spend',
+            label: 'Spend Covered',
+            value: formatINRCompact(data.totalSpendPaise),
+            sublabel: `${data.invoiceCount} approved/paid invoices`,
+            icon: <Factory className="h-4 w-4" />,
+            tone: 'brand',
+          },
+          {
+            id: 'carbon_factors',
+            label: 'Editable Factors',
+            value: String(data.factors.length),
+            sublabel: `${data.factors.filter((f) => f.isCustom).length} custom org override(s)`,
+            icon: <Edit3 className="h-4 w-4" />,
+          },
+        ]}
+      />
 
       {/* Category & Vendor Charts */}
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">

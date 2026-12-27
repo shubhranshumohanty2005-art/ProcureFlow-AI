@@ -11,10 +11,10 @@ import {
 import { formatINR, formatINRCompact } from '@shared/money.ts';
 import { api } from '@/lib/api';
 import { formatDateIN } from '@/lib/utils';
+import { DraggableKpiGrid } from '@/components/shared/DraggableKpiGrid';
 import {
   EmptyState,
   ErrorState,
-  KpiCard,
   LoadingState,
   PageHeader,
 } from '@/components/shared/DataStates';
@@ -116,35 +116,42 @@ export function EarlyPayPage() {
         </CardContent>
       </Card>
 
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-        <KpiCard
-          label="Recommended Savings"
-          value={formatINRCompact(data.recommendedDiscountPaise)}
-          sublabel={`${data.recommendedCount} invoice(s) beat ${hurdleRatePct}% APR`}
-          icon={<BadgePercent className="h-4 w-4" />}
-          tone="success"
-        />
-        <KpiCard
-          label="Total Open Discounts"
-          value={formatINRCompact(data.totalDiscountAvailablePaise)}
-          sublabel="Unexpired eligible invoices"
-          icon={<IndianRupee className="h-4 w-4" />}
-          tone="brand"
-        />
-        <KpiCard
-          label="Avg Implied APR"
-          value={`${data.avgImpliedApr}%`}
-          sublabel="Annualized return on cash"
-          icon={<TrendingUp className="h-4 w-4" />}
-        />
-        <KpiCard
-          label="Excluded Fraud/Flagged"
-          value={String(data.excludedFlaggedCount)}
-          sublabel="Blocked from early payout"
-          icon={<ShieldAlert className="h-4 w-4" />}
-          tone={data.excludedFlaggedCount > 0 ? 'warning' : 'default'}
-        />
-      </div>
+      <DraggableKpiGrid
+        storageKey="pf_kpi_early_pay"
+        items={[
+          {
+            id: 'ep_savings',
+            label: 'Recommended Savings',
+            value: formatINRCompact(data.recommendedDiscountPaise),
+            sublabel: `${data.recommendedCount} invoice(s) beat ${hurdleRatePct}% APR`,
+            icon: <BadgePercent className="h-4 w-4" />,
+            tone: 'success',
+          },
+          {
+            id: 'ep_open',
+            label: 'Total Open Discounts',
+            value: formatINRCompact(data.totalDiscountAvailablePaise),
+            sublabel: 'Unexpired eligible invoices',
+            icon: <IndianRupee className="h-4 w-4" />,
+            tone: 'brand',
+          },
+          {
+            id: 'ep_apr',
+            label: 'Avg Implied APR',
+            value: `${data.avgImpliedApr}%`,
+            sublabel: 'Annualized return on cash',
+            icon: <TrendingUp className="h-4 w-4" />,
+          },
+          {
+            id: 'ep_excluded',
+            label: 'Excluded Fraud/Flagged',
+            value: String(data.excludedFlaggedCount),
+            sublabel: 'Blocked from early payout',
+            icon: <ShieldAlert className="h-4 w-4" />,
+            tone: data.excludedFlaggedCount > 0 ? 'warning' : 'default',
+          },
+        ]}
+      />
 
       {data.opportunities.length === 0 ? (
         <EmptyState

@@ -21,10 +21,10 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input, Label, Textarea } from '@/components/ui/input';
+import { DraggableKpiGrid } from '@/components/shared/DraggableKpiGrid';
 import {
   EmptyState,
   ErrorState,
-  KpiCard,
   LoadingState,
   PageHeader,
 } from '@/components/shared/DataStates';
@@ -286,36 +286,43 @@ export function QuotesPage() {
       />
 
       {/* KPIs */}
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-        <KpiCard
-          label="Submitted Quotes"
-          value={String(kpis.total)}
-          sublabel={`Across ${kpis.groups} purchase requests`}
-          icon={<TrendingUp className="h-4 w-4" />}
-          tone="brand"
-        />
-        <KpiCard
-          label="Recommended Picks"
-          value={String(kpis.recommended)}
-          sublabel="Top-ranked by weighted score"
-          icon={<Award className="h-4 w-4" />}
-          tone="success"
-        />
-        <KpiCard
-          label="Price Anomaly Alerts"
-          value={String(kpis.anomalies)}
-          sublabel=">15% above historical avg"
-          icon={<AlertTriangle className="h-4 w-4" />}
-          tone={kpis.anomalies > 0 ? 'danger' : 'default'}
-        />
-        <KpiCard
-          label="Pending Counter-Offers"
-          value={String(kpis.drafts)}
-          sublabel="Awaiting human send approval"
-          icon={<MessageSquareText className="h-4 w-4" />}
-          tone={kpis.drafts > 0 ? 'warning' : 'default'}
-        />
-      </div>
+      <DraggableKpiGrid
+        storageKey="pf_kpi_quotes"
+        items={[
+          {
+            id: 'qt_total',
+            label: 'Submitted Quotes',
+            value: String(kpis.total),
+            sublabel: `Across ${kpis.groups} purchase requests`,
+            icon: <TrendingUp className="h-4 w-4" />,
+            tone: 'brand',
+          },
+          {
+            id: 'qt_rec',
+            label: 'Recommended Picks',
+            value: String(kpis.recommended),
+            sublabel: 'Top-ranked by weighted score',
+            icon: <Award className="h-4 w-4" />,
+            tone: 'success',
+          },
+          {
+            id: 'qt_anom',
+            label: 'Price Anomaly Alerts',
+            value: String(kpis.anomalies),
+            sublabel: '>15% above historical avg',
+            icon: <AlertTriangle className="h-4 w-4" />,
+            tone: kpis.anomalies > 0 ? 'danger' : 'default',
+          },
+          {
+            id: 'qt_drafts',
+            label: 'Pending Counter-Offers',
+            value: String(kpis.drafts),
+            sublabel: 'Awaiting human send approval',
+            icon: <MessageSquareText className="h-4 w-4" />,
+            tone: kpis.drafts > 0 ? 'warning' : 'default',
+          },
+        ]}
+      />
 
       {tab === 'comparison' ? (
         quotesQuery.isLoading ? (

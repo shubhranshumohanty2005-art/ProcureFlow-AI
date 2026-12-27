@@ -15,10 +15,10 @@ import { formatINRCompact } from '@shared/money.ts';
 import { api } from '@/lib/api';
 import { Badge } from '@/components/ui/badge';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import { DraggableKpiGrid } from '@/components/shared/DraggableKpiGrid';
 import {
   EmptyState,
   ErrorState,
-  KpiCard,
   LoadingState,
   PageHeader,
 } from '@/components/shared/DataStates';
@@ -102,41 +102,51 @@ export function BottlenecksPage() {
         description="Identify slow approval stages, overdue queues, and departments with the longest turnaround times."
       />
 
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-5">
-        <KpiCard
-          label="Avg Cycle Time"
-          value={`${summary.avgCycleTimeHours}h`}
-          sublabel={`Across ${summary.decidedCount} decisions`}
-          icon={<Clock className="h-4 w-4" />}
-          tone="brand"
-        />
-        <KpiCard
-          label="Median Cycle Time"
-          value={`${summary.medianCycleTimeHours}h`}
-          sublabel="p50 approval turnaround"
-          icon={<Activity className="h-4 w-4" />}
-        />
-        <KpiCard
-          label="Pending Queue"
-          value={String(summary.pendingCount)}
-          sublabel="Active waiting steps"
-          icon={<Hourglass className="h-4 w-4" />}
-        />
-        <KpiCard
-          label="Overdue (> 24h)"
-          value={String(summary.overdueCount)}
-          sublabel="Needs escalation follow-up"
-          icon={<AlertCircle className="h-4 w-4" />}
-          tone={summary.overdueCount > 0 ? 'danger' : 'success'}
-        />
-        <KpiCard
-          label="Approval Rate"
-          value={`${summary.approvalRatePct}%`}
-          sublabel="Approved vs total decided"
-          icon={<CheckCircle2 className="h-4 w-4" />}
-          tone="success"
-        />
-      </div>
+      <DraggableKpiGrid
+        storageKey="pf_kpi_bottlenecks"
+        maxColumns={5}
+        cellSize={190}
+        items={[
+          {
+            id: 'bn_avg',
+            label: 'Avg Cycle Time',
+            value: `${summary.avgCycleTimeHours}h`,
+            sublabel: `Across ${summary.decidedCount} decisions`,
+            icon: <Clock className="h-4 w-4" />,
+            tone: 'brand',
+          },
+          {
+            id: 'bn_med',
+            label: 'Median Cycle Time',
+            value: `${summary.medianCycleTimeHours}h`,
+            sublabel: 'p50 approval turnaround',
+            icon: <Activity className="h-4 w-4" />,
+          },
+          {
+            id: 'bn_pending',
+            label: 'Pending Queue',
+            value: String(summary.pendingCount),
+            sublabel: 'Active waiting steps',
+            icon: <Hourglass className="h-4 w-4" />,
+          },
+          {
+            id: 'bn_overdue',
+            label: 'Overdue (> 24h)',
+            value: String(summary.overdueCount),
+            sublabel: 'Needs escalation follow-up',
+            icon: <AlertCircle className="h-4 w-4" />,
+            tone: summary.overdueCount > 0 ? 'danger' : 'success',
+          },
+          {
+            id: 'bn_rate',
+            label: 'Approval Rate',
+            value: `${summary.approvalRatePct}%`,
+            sublabel: 'Approved vs total decided',
+            icon: <CheckCircle2 className="h-4 w-4" />,
+            tone: 'success',
+          },
+        ]}
+      />
 
       {!hasData ? (
         <EmptyState

@@ -19,10 +19,10 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
 import { Input, Label, Textarea } from '@/components/ui/input';
+import { DraggableKpiGrid } from '@/components/shared/DraggableKpiGrid';
 import {
   EmptyState,
   ErrorState,
-  KpiCard,
   LoadingState,
   PageHeader,
 } from '@/components/shared/DataStates';
@@ -258,36 +258,43 @@ export function ContractsPage() {
       />
 
       {/* KPIs */}
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-        <KpiCard
-          label="Active Contract Value"
-          value={formatINRCompact(kpis.totalVal)}
-          sublabel={`${kpis.total} tracked agreements`}
-          icon={<FileText className="h-4 w-4" />}
-          tone="brand"
-        />
-        <KpiCard
-          label="Expiring ≤ 30 Days"
-          value={String(kpis.expiringSoon)}
-          sublabel="Renewal action recommended"
-          icon={<CalendarClock className="h-4 w-4" />}
-          tone={kpis.expiringSoon > 0 ? 'warning' : 'success'}
-        />
-        <KpiCard
-          label="Auto-Renew Enabled"
-          value={String(kpis.autoRenew)}
-          sublabel="Verify notice periods early"
-          icon={<RefreshCw className="h-4 w-4" />}
-          tone="default"
-        />
-        <KpiCard
-          label="Expired"
-          value={String(kpis.expired)}
-          sublabel="Requires renewal or close"
-          icon={<AlertTriangle className="h-4 w-4" />}
-          tone={kpis.expired > 0 ? 'danger' : 'default'}
-        />
-      </div>
+      <DraggableKpiGrid
+        storageKey="pf_kpi_contracts"
+        items={[
+          {
+            id: 'ct_value',
+            label: 'Active Contract Value',
+            value: formatINRCompact(kpis.totalVal),
+            sublabel: `${kpis.total} tracked agreements`,
+            icon: <FileText className="h-4 w-4" />,
+            tone: 'brand',
+          },
+          {
+            id: 'ct_expiring',
+            label: 'Expiring ≤ 30 Days',
+            value: String(kpis.expiringSoon),
+            sublabel: 'Renewal action recommended',
+            icon: <CalendarClock className="h-4 w-4" />,
+            tone: kpis.expiringSoon > 0 ? 'warning' : 'success',
+          },
+          {
+            id: 'ct_autorenew',
+            label: 'Auto-Renew Enabled',
+            value: String(kpis.autoRenew),
+            sublabel: 'Verify notice periods early',
+            icon: <RefreshCw className="h-4 w-4" />,
+            tone: 'default',
+          },
+          {
+            id: 'ct_expired',
+            label: 'Expired',
+            value: String(kpis.expired),
+            sublabel: 'Requires renewal or close',
+            icon: <AlertTriangle className="h-4 w-4" />,
+            tone: kpis.expired > 0 ? 'danger' : 'default',
+          },
+        ]}
+      />
 
       {/* Filter Bar */}
       <Card>
