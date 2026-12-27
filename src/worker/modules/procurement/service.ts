@@ -3,7 +3,7 @@ import { EMAIL_APPROVAL_POLICY } from '@shared/constants.ts';
 import { AUDIT_ACTIONS, NOTIFICATION_TYPES } from '@shared/events.ts';
 import { formatINR } from '@shared/money.ts';
 import { PR_TRANSITIONS, assertTransition, canSelfApprove } from '@shared/state-machines.ts';
-import { eq, and, inArray, asc, isNull } from 'drizzle-orm';
+import { eq, and, inArray, asc, isNull, sql } from 'drizzle-orm';
 import type { Env } from '../../env.ts';
 import { getDb, schema } from '../../db/client.ts';
 import { generateOpaqueToken, sha256Hex } from '../../lib/crypto.ts';
@@ -457,11 +457,15 @@ export function pickApproverForPlan(
   departmentId: string,
 ): OrgMemberCandidate | null {
   const activeEligible = members.filter(
-    (m) => m.status === 'active' && canSelfApprove(requesterId, m.userId),
+    (m) => m.status === 'active' && m.role !== 'vendor' && canSelfApprove(requesterId, m.userId),
   );
 
   if (plan.specificUserId) {
-    const exact = activeEligible.find((m) => m.userId === plan.specificUserId);
+    const exact = activeEligible.find(
+      (m) =>
+        m.userId === plan.specificUserId &&
+        (['admin', 'finance', 'manager'].includes(m.role) || m.role === plan.approverRole),
+    );
     if (exact) return exact;
   }
 
@@ -515,6 +519,17 @@ export function computeBudgetUtilization(budget: {
     isAlert: utilizationPct >= budget.alertThresholdPct,
     isOverBudget: utilizedPaise > budget.allocatedPaise,
   };
+}
+
+export function computeBudgetReleaseOnCancel(
+  prStatus: string,
+  budgetCommittedPaise: number,
+  prAmountPaise: number,
+): number {
+  if (prStatus !== 'approved' && prStatus !== 'rfq_sent') {
+    return budgetCommittedPaise;
+  }
+  return Math.max(0, budgetCommittedPaise - prAmountPaise);
 }
 
 export interface BottleneckStepInput {
@@ -914,6 +929,20 @@ export async function submitPurchaseRequest(
     throw new HttpServiceError('NOT_FOUND', 'Purchase request not found', 404);
   }
 
+  if (params.actorRole === 'vendor') {
+    throw new HttpServiceError('FORBIDDEN', 'Vendors cannot submit purchase requests', 403);
+  }
+  if (
+    pr.requesterId !== params.actorId &&
+    !['admin', 'manager', 'finance'].includes(params.actorRole)
+  ) {
+    throw new HttpServiceError(
+      'FORBIDDEN',
+      'Only the requester or an admin/manager/finance member can submit this request',
+      403,
+    );
+  }
+
   try {
     assertTransition('PR', PR_TRANSITIONS, pr.status as PrStatus, 'pending_approval');
   } catch (err) {
@@ -1070,6 +1099,7 @@ export async function submitPurchaseRequest(
     emailNotification: {
       sent: emailInfo.emailSent,
       expiresAt: emailInfo.expiresAt,
+      ...(emailInfo.emailError ? { error: emailInfo.emailError } : {}),
     },
   };
 }
@@ -1100,6 +1130,10 @@ export async function decidePurchaseRequestStep(
 
   if (!pr) {
     throw new HttpServiceError('NOT_FOUND', 'Purchase request not found', 404);
+  }
+
+  if (params.actorRole === 'vendor') {
+    throw new HttpServiceError('FORBIDDEN', 'Vendors cannot decide purchase requests', 403);
   }
 
   // STRICT ANTI-SELF-APPROVAL GUARD
@@ -1157,7 +1191,8 @@ export async function decidePurchaseRequestStep(
 
   const ts = nowIso();
 
-  await db
+  // Atomically claim this pending step to prevent double-approval & double budget commit
+  const claimedStep = await db
     .update(schema.approvalSteps)
     .set({
       status: params.decision,
@@ -1166,7 +1201,17 @@ export async function decidePurchaseRequestStep(
       channel: params.channel,
       approverId: params.actorId,
     })
-    .where(eq(schema.approvalSteps.id, activeStep.id));
+    .where(and(eq(schema.approvalSteps.id, activeStep.id), eq(schema.approvalSteps.status, 'pending')))
+    .returning({ id: schema.approvalSteps.id })
+    .get();
+
+  if (!claimedStep) {
+    throw new HttpServiceError(
+      'STEP_ALREADY_DECIDED',
+      'This approval step has already been decided',
+      409,
+    );
+  }
 
   // Mark any unused email tokens for this step as consumed
   await db
@@ -1344,14 +1389,16 @@ export async function decidePurchaseRequestStep(
   if (deptBudgets.length > 0) {
     deptBudgets.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
     const budget = deptBudgets[0]!;
-    const newCommitted = budget.committedPaise + pr.estimatedTotalPaise;
-    await db
+    const updatedBudget = await db
       .update(schema.budgets)
       .set({
-        committedPaise: newCommitted,
+        committedPaise: sql`${schema.budgets.committedPaise} + ${pr.estimatedTotalPaise}`,
         updatedAt: ts,
       })
-      .where(eq(schema.budgets.id, budget.id));
+      .where(and(eq(schema.budgets.id, budget.id), eq(schema.budgets.orgId, params.orgId)))
+      .returning({ committedPaise: schema.budgets.committedPaise })
+      .get();
+    const newCommitted = updatedBudget?.committedPaise ?? budget.committedPaise + pr.estimatedTotalPaise;
 
     const util = computeBudgetUtilization({
       allocatedPaise: budget.allocatedPaise,

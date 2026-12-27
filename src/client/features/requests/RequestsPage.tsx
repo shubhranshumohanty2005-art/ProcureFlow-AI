@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useFieldArray, useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
@@ -435,7 +435,7 @@ function CreatePrDrawer({
   onClose: () => void;
   onCreated: (prId: string) => void;
 }) {
-  const [submitImmediately, setSubmitImmediately] = useState(true);
+  const submitImmediatelyRef = useRef(true);
   const [dupResult, setDupResult] = useState<DuplicateWarning | null>(null);
   const [dupChecking, setDupChecking] = useState(false);
 
@@ -470,6 +470,13 @@ function CreatePrDrawer({
   const watchedItems = form.watch('items');
   const watchedDept = form.watch('departmentId');
   const watchedCategory = form.watch('category');
+
+  // Sync department default once departments finish loading
+  useEffect(() => {
+    if (!form.getValues('departmentId') && defaultDepartmentId) {
+      form.setValue('departmentId', defaultDepartmentId, { shouldValidate: true });
+    }
+  }, [defaultDepartmentId, form]);
 
   const firstItemName = watchedItems[0]?.itemName ?? '';
   const firstItemSku = watchedItems[0]?.sku ?? '';
@@ -508,6 +515,7 @@ function CreatePrDrawer({
 
   const createMutation = useMutation({
     mutationFn: async (values: CreatePrFormValues) => {
+      const shouldSubmit = submitImmediatelyRef.current;
       return api.post<{ id: string; prNumber: string; status: string }>('/procurement/requests', {
         departmentId: values.departmentId,
         category: values.category,
@@ -517,7 +525,7 @@ function CreatePrDrawer({
         priority: values.priority,
         neededByDate: values.neededByDate || null,
         source: 'web',
-        submitImmediately,
+        submitImmediately: shouldSubmit,
         items: values.items.map((it) => ({
           itemName: it.itemName,
           sku: it.sku || null,
@@ -530,7 +538,7 @@ function CreatePrDrawer({
     },
     onSuccess: (data) => {
       toast.success(
-        submitImmediately
+        data.status === 'pending_approval'
           ? `${data.prNumber} submitted for approval`
           : `${data.prNumber} saved as draft`,
       );
@@ -616,6 +624,9 @@ function CreatePrDrawer({
                     </option>
                   ))}
                 </select>
+                {form.formState.errors.departmentId && (
+                  <p className="text-xs text-rose-600">{form.formState.errors.departmentId.message}</p>
+                )}
               </div>
 
               <div className="space-y-1.5">
@@ -691,6 +702,11 @@ function CreatePrDrawer({
                             placeholder="e.g. Dell UltraSharp 27 Monitor"
                             {...form.register(`items.${idx}.itemName`)}
                           />
+                          {form.formState.errors.items?.[idx]?.itemName && (
+                            <p className="text-xs text-rose-600">
+                              {form.formState.errors.items[idx]?.itemName?.message}
+                            </p>
+                          )}
                         </div>
                         <div className="sm:col-span-3 space-y-1">
                           <Label>SKU (optional)</Label>
@@ -711,6 +727,11 @@ function CreatePrDrawer({
                             step={1}
                             {...form.register(`items.${idx}.quantity`, { valueAsNumber: true })}
                           />
+                          {form.formState.errors.items?.[idx]?.quantity && (
+                            <p className="text-xs text-rose-600">
+                              {form.formState.errors.items[idx]?.quantity?.message}
+                            </p>
+                          )}
                         </div>
                         <div className="sm:col-span-5 space-y-1">
                           <Label>Est. Unit Price (INR) *</Label>
@@ -720,6 +741,11 @@ function CreatePrDrawer({
                             step="0.01"
                             {...form.register(`items.${idx}.estimatedUnitPriceRupees`, { valueAsNumber: true })}
                           />
+                          {form.formState.errors.items?.[idx]?.estimatedUnitPriceRupees && (
+                            <p className="text-xs text-rose-600">
+                              {form.formState.errors.items[idx]?.estimatedUnitPriceRupees?.message}
+                            </p>
+                          )}
                         </div>
                         <div className="sm:col-span-4 flex items-end justify-between gap-2 pb-1">
                           <div>
@@ -779,14 +805,18 @@ function CreatePrDrawer({
                   type="submit"
                   variant="outline"
                   disabled={createMutation.isPending}
-                  onClick={() => setSubmitImmediately(false)}
+                  onClick={() => {
+                    submitImmediatelyRef.current = false;
+                  }}
                 >
                   Save Draft
                 </Button>
                 <Button
                   type="submit"
                   disabled={createMutation.isPending}
-                  onClick={() => setSubmitImmediately(true)}
+                  onClick={() => {
+                    submitImmediatelyRef.current = true;
+                  }}
                 >
                   <Send className="h-4 w-4" />
                   {createMutation.isPending ? 'Submitting...' : 'Submit for Approval'}
@@ -1147,16 +1177,17 @@ function PrDetailDrawer({
                 )}
             </div>
             <div className="flex items-center gap-2">
-              {pr.status === 'draft' && (
-                <Button
-                  size="sm"
-                  disabled={submitMutation.isPending}
-                  onClick={() => submitMutation.mutate()}
-                >
-                  <Send className="h-3.5 w-3.5" />
-                  {submitMutation.isPending ? 'Submitting...' : 'Submit for Approval'}
-                </Button>
-              )}
+              {pr.status === 'draft' &&
+                (isSelf || ['admin', 'manager', 'finance'].includes(currentRole)) && (
+                  <Button
+                    size="sm"
+                    disabled={submitMutation.isPending}
+                    onClick={() => submitMutation.mutate()}
+                  >
+                    <Send className="h-3.5 w-3.5" />
+                    {submitMutation.isPending ? 'Submitting...' : 'Submit for Approval'}
+                  </Button>
+                )}
               <Button variant="ghost" size="sm" onClick={onClose}>
                 Close
               </Button>

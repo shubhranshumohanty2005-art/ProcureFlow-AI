@@ -53,32 +53,7 @@ authRoutes.get('/me', requireAuth, async (c) => {
     ...user,
     memberships,
     activeOrg,
-    isDemoAuth: c.get('isDemoAuth'),
   });
-});
-
-// List demo personas when DEMO_MODE is enabled (never in production)
-authRoutes.get('/demo-users', async (c) => {
-  if (c.env.DEMO_MODE !== 'true' || c.env.ENVIRONMENT === 'production') {
-    return ok(c, []);
-  }
-  const db = getDb(c.env.DB);
-  const rows = await db
-    .select({
-      email: schema.users.email,
-      name: schema.users.name,
-      role: schema.orgMemberships.role,
-      orgId: schema.organizations.id,
-      orgName: schema.organizations.name,
-      departmentId: schema.orgMemberships.departmentId,
-    })
-    .from(schema.users)
-    .innerJoin(schema.orgMemberships, eq(schema.users.id, schema.orgMemberships.userId))
-    .innerJoin(schema.organizations, eq(schema.orgMemberships.orgId, schema.organizations.id))
-    .where(eq(schema.organizations.slug, 'acme-india'))
-    .all();
-
-  return ok(c, rows);
 });
 
 // Request 6-digit Email OTP (rate-limited by email & IP, 60s resend cooldown)
@@ -237,11 +212,17 @@ authRoutes.post('/otp/verify', async (c) => {
     return fail(c, 'OTP_INVALID', `Incorrect code. ${left} attempt(s) remaining.`, 400);
   }
 
-  // Single-use consumption
-  await db
+  // Single-use atomic consumption
+  const claimedOtp = await db
     .update(schema.emailOtpCodes)
     .set({ consumedAt: nowIso() })
-    .where(eq(schema.emailOtpCodes.id, otpRow.id));
+    .where(and(eq(schema.emailOtpCodes.id, otpRow.id), isNull(schema.emailOtpCodes.consumedAt)))
+    .returning({ id: schema.emailOtpCodes.id })
+    .get();
+
+  if (!claimedOtp) {
+    return fail(c, 'OTP_ALREADY_USED', 'Verification code has already been used.', 409);
+  }
 
   // Find or create user (link by verified email)
   let userRow = await db.select().from(schema.users).where(eq(schema.users.email, email)).get();
@@ -275,10 +256,6 @@ authRoutes.post('/otp/verify', async (c) => {
       emailVerified: true,
     },
     customToken,
-    // Fallback token ONLY in local non-production DEMO_MODE when Firebase service account isn't configured
-    ...(customToken === null && c.env.DEMO_MODE === 'true' && c.env.ENVIRONMENT !== 'production'
-      ? { demoBearerToken: `demo:${userRow!.email}` }
-      : {}),
   });
 });
 
@@ -384,11 +361,44 @@ authRoutes.post('/onboarding/invite/accept', requireAuth, async (c) => {
   if (new Date(invite.expiresAt).getTime() < Date.now()) {
     return fail(c, 'INVITE_EXPIRED', 'Invite has expired', 410);
   }
+  if (invite.email.toLowerCase() !== user.email.toLowerCase()) {
+    return fail(
+      c,
+      'INVITE_EMAIL_MISMATCH',
+      'This invite was issued to a different email address',
+      403,
+    );
+  }
+
+  const existingMembership = await db
+    .select({ id: schema.orgMemberships.id })
+    .from(schema.orgMemberships)
+    .where(
+      and(
+        eq(schema.orgMemberships.orgId, invite.orgId),
+        eq(schema.orgMemberships.userId, user.id),
+      ),
+    )
+    .get();
+  if (existingMembership) {
+    return fail(c, 'ALREADY_MEMBER', 'You are already a member of this organization', 409);
+  }
 
   const ts = nowIso();
-  await db
-    .insert(schema.orgMemberships)
-    .values({
+  // Atomically claim invite to prevent concurrent replay
+  const claimedInvite = await db
+    .update(schema.invites)
+    .set({ acceptedAt: ts })
+    .where(and(eq(schema.invites.id, invite.id), isNull(schema.invites.acceptedAt)))
+    .returning({ id: schema.invites.id })
+    .get();
+
+  if (!claimedInvite) {
+    return fail(c, 'INVITE_ALREADY_USED', 'Invite has already been used', 409);
+  }
+
+  try {
+    await db.insert(schema.orgMemberships).values({
       id: generateId('mem'),
       orgId: invite.orgId,
       userId: user.id,
@@ -397,10 +407,12 @@ authRoutes.post('/onboarding/invite/accept', requireAuth, async (c) => {
       vendorId: invite.vendorId,
       status: 'active',
       createdAt: ts,
-    })
-    .onConflictDoNothing();
-
-  await db.update(schema.invites).set({ acceptedAt: ts }).where(eq(schema.invites.id, invite.id));
+    });
+  } catch (err) {
+    // Release invite claim if membership insert fails unexpectedly
+    await db.update(schema.invites).set({ acceptedAt: null }).where(eq(schema.invites.id, invite.id));
+    throw err;
+  }
 
   await logAudit(c.env.DB, {
     orgId: invite.orgId,

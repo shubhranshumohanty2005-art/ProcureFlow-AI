@@ -20,6 +20,7 @@ import { invalidateOrgCache, withCache } from '../../services/redis-cache.ts';
 import {
   HttpServiceError,
   computeBottleneckAnalytics,
+  computeBudgetReleaseOnCancel,
   computeBudgetUtilization,
   computePrTotals,
   decidePurchaseRequestStep,
@@ -112,7 +113,7 @@ procurementRoutes.get('/email-approvals/:token', async (c) => {
     db
       .select({ name: schema.departments.name })
       .from(schema.departments)
-      .where(eq(schema.departments.id, pr.departmentId))
+      .where(and(eq(schema.departments.id, pr.departmentId), eq(schema.departments.orgId, tokenRow.orgId)))
       .get(),
     db
       .select({ name: schema.users.name, email: schema.users.email })
@@ -246,6 +247,27 @@ procurementRoutes.post('/email-approvals/:token/decide', async (c) => {
     return fail(c, 'SELF_APPROVAL_FORBIDDEN', 'You cannot approve or reject your own purchase request', 403);
   }
 
+  const approverMembership = await db
+    .select({ role: schema.orgMemberships.role, status: schema.orgMemberships.status })
+    .from(schema.orgMemberships)
+    .where(
+      and(
+        eq(schema.orgMemberships.orgId, tokenRow.orgId),
+        eq(schema.orgMemberships.userId, tokenRow.approverId),
+        eq(schema.orgMemberships.status, 'active'),
+      ),
+    )
+    .get();
+
+  if (!approverMembership || approverMembership.role === 'vendor' || approverMembership.role === 'employee') {
+    return fail(
+      c,
+      'APPROVER_INACTIVE',
+      'Approver no longer has permission to approve requests in this organization',
+      403,
+    );
+  }
+
   const approver = await db
     .select()
     .from(schema.users)
@@ -302,14 +324,14 @@ procurementRoutes.post('/email-approvals/:token/decide', async (c) => {
 // TENANT-PROTECTED PROCUREMENT ROUTES
 // ============================================================
 
-procurementRoutes.use('/requests', requireTenant);
-procurementRoutes.use('/requests/*', requireTenant);
-procurementRoutes.use('/approvals/*', requireTenant);
+procurementRoutes.use('/requests', requireTenant, requireRoles('admin', 'finance', 'manager', 'warehouse', 'employee'));
+procurementRoutes.use('/requests/*', requireTenant, requireRoles('admin', 'finance', 'manager', 'warehouse', 'employee'));
+procurementRoutes.use('/approvals/*', requireTenant, requireRoles('admin', 'finance', 'manager', 'warehouse', 'employee'));
 procurementRoutes.use('/budgets', requireTenant);
 procurementRoutes.use('/budgets/*', requireTenant);
 procurementRoutes.use('/rules', requireTenant);
 procurementRoutes.use('/rules/*', requireTenant);
-procurementRoutes.use('/analytics/*', requireTenant);
+procurementRoutes.use('/analytics/*', requireTenant, requireRoles('admin', 'finance', 'manager', 'warehouse', 'employee'));
 
 procurementRoutes.use('*', async (c, next) => {
   await next();
@@ -570,6 +592,37 @@ procurementRoutes.post('/requests', async (c) => {
     { requesterDepartmentId: parsed.data.departmentId },
   );
 
+  // Pre-check approver eligibility if submitting immediately to avoid leaving orphan drafts
+  if (parsed.data.submitImmediately) {
+    const members = await db
+      .select({
+        userId: schema.orgMemberships.userId,
+        role: schema.orgMemberships.role,
+        status: schema.orgMemberships.status,
+      })
+      .from(schema.orgMemberships)
+      .where(
+        and(
+          eq(schema.orgMemberships.orgId, tenant.orgId),
+          eq(schema.orgMemberships.status, 'active'),
+        ),
+      )
+      .all();
+    const hasEligibleApprover = members.some(
+      (m) =>
+        m.userId !== user.id &&
+        ['admin', 'finance', 'manager'].includes(m.role),
+    );
+    if (!hasEligibleApprover) {
+      return fail(
+        c,
+        'NO_ELIGIBLE_APPROVER',
+        'No eligible non-requester approver found in this organization. Save as draft or invite a manager, finance member, or admin.',
+        422,
+      );
+    }
+  }
+
   const prId = generateId('pr');
   const prNumber = await generateNextPrNumber(c.env.DB, tenant.orgId);
   const ts = nowIso();
@@ -742,6 +795,33 @@ procurementRoutes.post('/requests/:id/cancel', async (c) => {
     .update(schema.purchaseRequests)
     .set({ status: 'cancelled', currentApproverId: null, updatedAt: ts })
     .where(and(eq(schema.purchaseRequests.id, pr.id), eq(schema.purchaseRequests.orgId, tenant.orgId)));
+
+  // Release committed budget if this PR had already been approved
+  if (pr.status === 'approved' || pr.status === 'rfq_sent') {
+    const deptBudgets = await db
+      .select()
+      .from(schema.budgets)
+      .where(
+        and(
+          eq(schema.budgets.orgId, tenant.orgId),
+          eq(schema.budgets.departmentId, pr.departmentId),
+        ),
+      )
+      .all();
+    if (deptBudgets.length > 0) {
+      deptBudgets.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+      const budget = deptBudgets[0]!;
+      const nextCommitted = computeBudgetReleaseOnCancel(
+        pr.status,
+        budget.committedPaise,
+        pr.estimatedTotalPaise,
+      );
+      await db
+        .update(schema.budgets)
+        .set({ committedPaise: nextCommitted, updatedAt: ts })
+        .where(and(eq(schema.budgets.id, budget.id), eq(schema.budgets.orgId, tenant.orgId)));
+    }
+  }
 
   // Skip any pending steps and expire unused email approval tokens
   const pendingSteps = await db
@@ -994,7 +1074,7 @@ procurementRoutes.post('/budgets', requireRoles('admin', 'finance'), async (c) =
         alertThresholdPct: parsed.data.alertThresholdPct,
         updatedAt: ts,
       })
-      .where(eq(schema.budgets.id, existing.id));
+      .where(and(eq(schema.budgets.id, existing.id), eq(schema.budgets.orgId, tenant.orgId)));
   } else {
     budgetId = generateId('bdg');
     await db.insert(schema.budgets).values({
@@ -1086,6 +1166,46 @@ procurementRoutes.post('/rules', requireRoles('admin'), async (c) => {
   }
 
   const db = getDb(c.env.DB);
+  if (parsed.data.approverRole === 'vendor') {
+    return fail(c, 'INVALID_APPROVER_ROLE', 'Vendors cannot be assigned as approvers', 400);
+  }
+  if (parsed.data.departmentId) {
+    const dept = await db
+      .select({ id: schema.departments.id })
+      .from(schema.departments)
+      .where(
+        and(
+          eq(schema.departments.id, parsed.data.departmentId),
+          eq(schema.departments.orgId, tenant.orgId),
+        ),
+      )
+      .get();
+    if (!dept) {
+      return fail(c, 'INVALID_DEPARTMENT', 'Selected department does not belong to this organization', 400);
+    }
+  }
+  if (parsed.data.specificUserId) {
+    const member = await db
+      .select({ id: schema.orgMemberships.id, role: schema.orgMemberships.role })
+      .from(schema.orgMemberships)
+      .where(
+        and(
+          eq(schema.orgMemberships.orgId, tenant.orgId),
+          eq(schema.orgMemberships.userId, parsed.data.specificUserId),
+          eq(schema.orgMemberships.status, 'active'),
+        ),
+      )
+      .get();
+    if (!member || member.role === 'vendor') {
+      return fail(
+        c,
+        'INVALID_APPROVER',
+        'Specific approver must be an active non-vendor member of this organization',
+        400,
+      );
+    }
+  }
+
   const id = generateId('rul');
   const ts = nowIso();
 

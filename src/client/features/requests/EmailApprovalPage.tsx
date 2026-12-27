@@ -99,6 +99,7 @@ export function EmailApprovalPage() {
     },
     onError: (err) => {
       toast.error(err instanceof ApiClientError ? err.message : 'Unable to submit decision');
+      void previewQuery.refetch();
     },
   });
 
