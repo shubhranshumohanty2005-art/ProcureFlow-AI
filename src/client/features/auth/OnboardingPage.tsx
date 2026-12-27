@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { toast } from 'sonner';
-import { Building2, MailOpen } from 'lucide-react';
+import { Building2, MailOpen, ShieldAlert } from 'lucide-react';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input, Label } from '@/components/ui/input';
@@ -11,11 +11,13 @@ import { useAuth } from '@/app/AuthProvider';
 export function OnboardingPage() {
   const [params] = useSearchParams();
   const navigate = useNavigate();
-  const { refreshUser } = useAuth();
+  const { user, refreshUser } = useAuth();
   const [name, setName] = useState('');
   const [slug, setSlug] = useState('');
   const [inviteToken, setInviteToken] = useState(params.get('invite') ?? '');
   const [busy, setBusy] = useState(false);
+
+  const canCreateOrg = Boolean(user?.canCreateOrg);
 
   async function handleCreateOrg(e: React.FormEvent) {
     e.preventDefault();
@@ -51,37 +53,62 @@ export function OnboardingPage() {
     <div className="mx-auto max-w-3xl py-12 px-4 space-y-6">
       <div>
         <h1 className="text-2xl font-semibold tracking-tight text-foreground">Welcome to ProcureFlow AI</h1>
-        <p className="text-sm text-muted mt-1">Create your company workspace or accept a team invitation.</p>
+        <p className="text-sm text-muted mt-1">
+          {canCreateOrg
+            ? 'Create your company workspace or accept a team invitation.'
+            : 'Ask your admin for an invite to join your organization workspace.'}
+        </p>
       </div>
       <div className="grid gap-6 md:grid-cols-2">
-        <Card>
-          <CardHeader>
-            <CardTitle className="flex items-center gap-2"><Building2 className="h-4 w-4 text-[#4F46E5]" /> Create Organization</CardTitle>
-            <CardDescription>Set up a new isolated multi-tenant workspace.</CardDescription>
-          </CardHeader>
-          <CardContent>
-            <form onSubmit={(e) => void handleCreateOrg(e)} className="space-y-3">
-              <div className="space-y-1">
-                <Label htmlFor="org-name">Company name</Label>
-                <Input
-                  id="org-name"
-                  value={name}
-                  onChange={(e) => {
-                    setName(e.target.value);
-                    setSlug(e.target.value.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, ''));
-                  }}
-                  placeholder="Your Company Pvt Ltd"
-                  required
-                />
-              </div>
-              <div className="space-y-1">
-                <Label htmlFor="org-slug">Workspace URL slug</Label>
-                <Input id="org-slug" value={slug} onChange={(e) => setSlug(e.target.value)} placeholder="your-company" required />
-              </div>
-              <Button type="submit" className="w-full" disabled={busy}>Create Workspace</Button>
-            </form>
-          </CardContent>
-        </Card>
+        {canCreateOrg ? (
+          <Card>
+            <CardHeader>
+              <CardTitle className="flex items-center gap-2"><Building2 className="h-4 w-4 text-[#4F46E5]" /> Create Organization</CardTitle>
+              <CardDescription>Set up a new isolated multi-tenant workspace.</CardDescription>
+            </CardHeader>
+            <CardContent>
+              <form onSubmit={(e) => void handleCreateOrg(e)} className="space-y-3">
+                <div className="space-y-1">
+                  <Label htmlFor="org-name">Company name</Label>
+                  <Input
+                    id="org-name"
+                    value={name}
+                    onChange={(e) => {
+                      setName(e.target.value);
+                      setSlug(e.target.value.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, ''));
+                    }}
+                    placeholder="Your Company Pvt Ltd"
+                    required
+                  />
+                </div>
+                <div className="space-y-1">
+                  <Label htmlFor="org-slug">Workspace URL slug</Label>
+                  <Input id="org-slug" value={slug} onChange={(e) => setSlug(e.target.value)} placeholder="your-company" required />
+                </div>
+                <Button type="submit" className="w-full" disabled={busy}>Create Workspace</Button>
+              </form>
+            </CardContent>
+          </Card>
+        ) : (
+          <Card>
+            <CardHeader>
+              <CardTitle className="flex items-center gap-2">
+                <ShieldAlert className="h-4 w-4 text-amber-600" />
+                Ask your admin for an invite
+              </CardTitle>
+              <CardDescription>
+                New organizations can only be created by the designated administrator.
+              </CardDescription>
+            </CardHeader>
+            <CardContent className="text-xs text-muted leading-relaxed space-y-2">
+              <p>
+                Signed in as <strong className="text-foreground">{user?.email ?? 'your account'}</strong>.
+                Ask your workspace administrator to send you an invitation link with your assigned role.
+              </p>
+              <p>Once you receive an invite token or link, paste it on the right to join.</p>
+            </CardContent>
+          </Card>
+        )}
 
         <Card>
           <CardHeader>

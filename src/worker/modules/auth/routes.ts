@@ -6,11 +6,12 @@ import {
   requestOtpSchema,
   verifyOtpSchema,
 } from '@shared/schemas.ts';
-import { OTP_POLICY, DEFAULT_EMISSION_FACTORS_KG_PER_INR } from '@shared/constants.ts';
+import { OTP_POLICY, DEFAULT_EMISSION_FACTORS_KG_PER_INR, type Role } from '@shared/constants.ts';
 import { AUDIT_ACTIONS } from '@shared/events.ts';
 import type { AppEnv } from '../../env.ts';
 import { getDb, schema } from '../../db/client.ts';
 import { fail, generateId, nowIso, ok } from '../../lib/http.ts';
+import { isDesignatedAdminEmail, resolveEffectiveRole } from '../../lib/admin-guard.ts';
 import {
   constantTimeEqual,
   generateSixDigitCode,
@@ -29,7 +30,7 @@ export const authRoutes = new Hono<AppEnv>();
 authRoutes.get('/me', requireAuth, async (c) => {
   const user = c.get('user')!;
   const db = getDb(c.env.DB);
-  const memberships = await db
+  const rawMemberships = await db
     .select({
       id: schema.organizations.id,
       name: schema.organizations.name,
@@ -44,6 +45,11 @@ authRoutes.get('/me', requireAuth, async (c) => {
     .where(and(eq(schema.orgMemberships.userId, user.id), eq(schema.orgMemberships.status, 'active')))
     .all();
 
+  const memberships = rawMemberships.map((m) => ({
+    ...m,
+    role: resolveEffectiveRole(c.env, m.role as Role, user.email, user.emailVerified),
+  }));
+
   const tenant = c.get('tenant');
   const activeOrg = tenant
     ? memberships.find((m) => m.id === tenant.orgId) ?? memberships[0] ?? null
@@ -51,6 +57,7 @@ authRoutes.get('/me', requireAuth, async (c) => {
 
   return ok(c, {
     ...user,
+    canCreateOrg: isDesignatedAdminEmail(c.env, user.email, user.emailVerified),
     memberships,
     activeOrg,
   });
@@ -302,9 +309,17 @@ authRoutes.post('/otp/verify', async (c) => {
   });
 });
 
-// Onboarding: create a new organization and become admin
+// Onboarding: create a new organization and become admin (designated ADMIN_EMAIL only)
 authRoutes.post('/onboarding/org', requireAuth, async (c) => {
   const user = c.get('user')!;
+  if (!isDesignatedAdminEmail(c.env, user.email, user.emailVerified)) {
+    return fail(
+      c,
+      'ADMIN_ONLY',
+      'Ask your admin for an invite. Only the designated administrator can create organizations.',
+      403,
+    );
+  }
   const body = await c.req.json().catch(() => null);
   const parsed = createOrgSchema.safeParse(body);
   if (!parsed.success) {
@@ -409,6 +424,14 @@ authRoutes.post('/onboarding/invite/accept', requireAuth, async (c) => {
       c,
       'INVITE_EMAIL_MISMATCH',
       'This invite was issued to a different email address',
+      403,
+    );
+  }
+  if (invite.role === 'admin' && !isDesignatedAdminEmail(c.env, user.email, user.emailVerified)) {
+    return fail(
+      c,
+      'ADMIN_EMAIL_RESTRICTED',
+      'Only the designated administrator may accept an admin role invite.',
       403,
     );
   }

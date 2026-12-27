@@ -259,6 +259,7 @@ vi.mock('../../services/firebase-auth.ts', async (importOriginal) => {
 
 import { authRoutes } from './routes.ts';
 import { normalizePrivateKeyPem, signFirebaseCustomToken } from '../../services/firebase-auth.ts';
+import { resolveEffectiveRole } from '../../lib/admin-guard.ts';
 
 function createTestApp(opts?: {
   user?: { id: string; email: string; name: string; emailVerified: boolean; firebaseUid?: string | null; avatarUrl?: string | null; telegramChatId?: string | null };
@@ -620,5 +621,108 @@ describe('authRoutes demo removal & security hardening', () => {
     const json = (await res.json()) as { error: { code: string } };
     expect(json.error.code).toBe('AUTH_SIGNING_FAILED');
     expect(mockStore.emailOtpCodes[0]?.consumedAt).toBeNull();
+  });
+
+  it('restricts org creation, admin invites, and effective admin role strictly to verified ADMIN_EMAIL', async () => {
+    const adminEnv: Env = {
+      ...baseEnv,
+      ENVIRONMENT: 'production',
+      ADMIN_EMAIL: 'boss@example.com',
+    };
+
+    // 1) Non-admin gets canCreateOrg=false and 403 on org creation
+    const nonAdminApp = createTestApp({
+      user: { id: 'usr_non', email: 'other@example.com', name: 'Other', emailVerified: true },
+    });
+    const meNon = (await (await nonAdminApp.request('/auth/me', { method: 'GET' }, adminEnv)).json()) as {
+      data: { canCreateOrg: boolean };
+    };
+    expect(meNon.data.canCreateOrg).toBe(false);
+    const createNon = await nonAdminApp.request(
+      '/auth/onboarding/org',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name: 'Rogue Org', slug: 'rogue-org' }),
+      },
+      adminEnv,
+    );
+    expect(createNon.status).toBe(403);
+    expect(((await createNon.json()) as { error: { code: string } }).error.code).toBe('ADMIN_ONLY');
+
+    // 2) Unverified ADMIN_EMAIL is also denied
+    const unverifiedAdminApp = createTestApp({
+      user: { id: 'usr_u', email: 'boss@example.com', name: 'Boss', emailVerified: false },
+    });
+    expect(
+      (
+        await unverifiedAdminApp.request(
+          '/auth/onboarding/org',
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ name: 'Boss Org', slug: 'boss-org' }),
+          },
+          adminEnv,
+        )
+      ).status,
+    ).toBe(403);
+
+    // 3) Verified ADMIN_EMAIL succeeds
+    const adminApp = createTestApp({
+      user: { id: 'usr_boss', email: 'boss@example.com', name: 'Boss', emailVerified: true },
+    });
+    const meBoss = (await (await adminApp.request('/auth/me', { method: 'GET' }, adminEnv)).json()) as {
+      data: { canCreateOrg: boolean };
+    };
+    expect(meBoss.data.canCreateOrg).toBe(true);
+    const createBoss = await adminApp.request(
+      '/auth/onboarding/org',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name: 'Boss Org', slug: 'boss-org' }),
+      },
+      adminEnv,
+    );
+    expect(createBoss.status).toBe(201);
+
+    // 4) Non-admin cannot accept an admin invite (and invite remains unconsumed)
+    const token = 'admin-invite-token-99999';
+    mockStore.invites.push({
+      id: 'inv_admin_block',
+      orgId: 'org_1',
+      email: 'other@example.com',
+      role: 'admin',
+      departmentId: null,
+      vendorId: null,
+      tokenHash: await sha256Hex(token),
+      expiresAt: new Date(Date.now() + 3600_000).toISOString(),
+      acceptedAt: null,
+      invitedBy: 'usr_boss',
+      createdAt: new Date().toISOString(),
+    });
+    const acceptRes = await nonAdminApp.request(
+      '/auth/onboarding/invite/accept',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ token }),
+      },
+      adminEnv,
+    );
+    expect(acceptRes.status).toBe(403);
+    expect(((await acceptRes.json()) as { error: { code: string } }).error.code).toBe(
+      'ADMIN_EMAIL_RESTRICTED',
+    );
+    expect(mockStore.invites.find((i) => i.id === 'inv_admin_block')?.acceptedAt).toBeNull();
+
+    // 5) Defense-in-depth effective role downgrade & fail-closed prod without ADMIN_EMAIL
+    expect(resolveEffectiveRole(adminEnv, 'admin', 'other@example.com', true)).toBe('employee');
+    expect(resolveEffectiveRole(adminEnv, 'admin', 'boss@example.com', false)).toBe('employee');
+    expect(resolveEffectiveRole(adminEnv, 'admin', 'boss@example.com', true)).toBe('admin');
+    expect(
+      resolveEffectiveRole({ ENVIRONMENT: 'production' }, 'admin', 'boss@example.com', true),
+    ).toBe('employee');
   });
 });

@@ -3,6 +3,8 @@
 
 ENVIRONMENT=development
 APP_URL=http://localhost:5173
+# Only this verified email can create organizations or hold the admin role
+ADMIN_EMAIL=admin@your-company.com
 
 # Firebase Authentication
 FIREBASE_PROJECT_ID=your-project-id

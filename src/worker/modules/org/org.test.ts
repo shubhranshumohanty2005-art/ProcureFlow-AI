@@ -258,10 +258,16 @@ describe('org routes — departments CRUD, RBAC, members, invites & audit logs',
     ).toBe(409);
     expect((await app.request('/org/members/m_admin_a', { method: 'DELETE', headers: { 'x-user': 'adminA' } }, env)).status).toBe(409);
 
-    // Cannot escalate vendor membership to internal role
-    const escRes = await app.request(
+    // Cannot escalate vendor membership to admin (403) or other internal role (400)
+    const escAdminRes = await app.request(
       '/org/members/m_ven_a',
       { method: 'PATCH', headers: { 'content-type': 'application/json', 'x-user': 'adminA' }, body: JSON.stringify({ role: 'admin' }) },
+      env,
+    );
+    expect(escAdminRes.status).toBe(403);
+    const escRes = await app.request(
+      '/org/members/m_ven_a',
+      { method: 'PATCH', headers: { 'content-type': 'application/json', 'x-user': 'adminA' }, body: JSON.stringify({ role: 'manager' }) },
       env,
     );
     expect(escRes.status).toBe(400);
@@ -282,7 +288,7 @@ describe('org routes — departments CRUD, RBAC, members, invites & audit logs',
     );
     expect(badDept.status).toBe(400);
 
-    // Valid promotion -> employee becomes second admin -> now original admin can be demoted
+    // Promoting a non-ADMIN_EMAIL employee to admin is forbidden in production (fail-closed)
     expect(
       (
         await app.request(
@@ -291,7 +297,20 @@ describe('org routes — departments CRUD, RBAC, members, invites & audit logs',
           env,
         )
       ).status,
+    ).toBe(403);
+
+    // Valid non-admin role update succeeds (employee -> manager)
+    expect(
+      (
+        await app.request(
+          '/org/members/m_emp_a',
+          { method: 'PATCH', headers: { 'content-type': 'application/json', 'x-user': 'adminA' }, body: JSON.stringify({ role: 'manager' }) },
+          env,
+        )
+      ).status,
     ).toBe(200);
+
+    // Last active admin still cannot be demoted
     expect(
       (
         await app.request(
@@ -300,7 +319,7 @@ describe('org routes — departments CRUD, RBAC, members, invites & audit logs',
           env,
         )
       ).status,
-    ).toBe(200);
+    ).toBe(409);
   });
 
   it('creates, lists, and revokes invites with cross-org validation and honest emailSent/emailWarning', async () => {
@@ -424,5 +443,52 @@ describe('org routes — departments CRUD, RBAC, members, invites & audit logs',
 
     const searchRes = ((await (await app.request('/org/audit-logs?search=request%202', { headers: { 'x-user': 'adminA' } }, env)).json()) as { data: Array<{ id: string }> }).data;
     expect(searchRes.map((r) => r.id)).toEqual(['aud_a_2']);
+  });
+
+  it('blocks inviting or promoting any non-ADMIN_EMAIL user to admin role', async () => {
+    const { d1, sqlite } = createTestD1();
+    const users = seedOrgs(sqlite);
+    const app = makeApp(users);
+    const env: Env = { ...makeEnv(d1), ADMIN_EMAIL: 'admin-a@acme.test' };
+
+    const invRes = await app.request(
+      '/org/invites',
+      {
+        method: 'POST',
+        headers: { 'x-user': 'adminA', 'content-type': 'application/json' },
+        body: JSON.stringify({ email: 'sneaky@acme.test', role: 'admin' }),
+      },
+      env,
+    );
+    expect(invRes.status).toBe(403);
+    expect(((await invRes.json()) as { error: { code: string } }).error.code).toBe(
+      'ADMIN_EMAIL_RESTRICTED',
+    );
+
+    const promoteRes = await app.request(
+      '/org/members/m_emp_a',
+      {
+        method: 'PATCH',
+        headers: { 'x-user': 'adminA', 'content-type': 'application/json' },
+        body: JSON.stringify({ role: 'admin' }),
+      },
+      env,
+    );
+    expect(promoteRes.status).toBe(403);
+    expect(((await promoteRes.json()) as { error: { code: string } }).error.code).toBe(
+      'ADMIN_EMAIL_RESTRICTED',
+    );
+
+    // Last active admin still protected
+    const demoteSelf = await app.request(
+      '/org/members/m_admin_a',
+      {
+        method: 'PATCH',
+        headers: { 'x-user': 'adminA', 'content-type': 'application/json' },
+        body: JSON.stringify({ role: 'manager' }),
+      },
+      env,
+    );
+    expect(demoteSelf.status).toBe(409);
   });
 });

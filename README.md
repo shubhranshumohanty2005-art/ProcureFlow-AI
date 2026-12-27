@@ -130,7 +130,8 @@ Production deploys directly to Cloudflare Workers (no paid container hosting req
    npx wrangler d1 migrations apply procureflow-db --remote
    ```
    *(Demo seed data via `npm run db:seed:local` is strictly for local development and tests.)*
-4. Set secrets via `npx wrangler secret put <KEY>`:
+4. Configure `ADMIN_EMAIL` in `wrangler.jsonc` `vars` (or via `npx wrangler secret put ADMIN_EMAIL`) so **only** that verified email can create organizations or hold the `admin` role. All other users see *"Ask your admin for an invite"* and can join only with an invited non-admin role.
+5. Set secrets via `npx wrangler secret put <KEY>`:
    - `FIREBASE_CLIENT_EMAIL`, `FIREBASE_PRIVATE_KEY` (for Email OTP custom tokens)
    - `SMTP_USER`, `SMTP_PASS` (Gmail address + 16-character Google App Password for all emails — OTP, approval links, invites, reminders)
    - `TELEGRAM_BOT_TOKEN`, `TELEGRAM_WEBHOOK_SECRET` (optional)

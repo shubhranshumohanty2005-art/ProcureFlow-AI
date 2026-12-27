@@ -64,7 +64,7 @@ interface InviteCreateResponse {
   emailWarning?: string;
 }
 
-const INTERNAL_ROLE_OPTIONS = ROLES.filter((r) => r !== 'vendor');
+const NON_ADMIN_INTERNAL_ROLES = ROLES.filter((r) => r !== 'vendor' && r !== 'admin');
 
 export function SettingsPage() {
   const { user, switchOrg } = useAuth();
@@ -468,7 +468,7 @@ export function SettingsPage() {
                   disabled={!isAdmin}
                   className="flex h-9 w-full rounded-lg border border-border bg-surface px-3 text-sm text-foreground"
                 >
-                  {INTERNAL_ROLE_OPTIONS.map((r) => (
+                  {NON_ADMIN_INTERNAL_ROLES.map((r) => (
                     <option key={r} value={r}>
                       {ROLE_LABELS[r]}
                     </option>
@@ -669,14 +669,12 @@ export function SettingsPage() {
                         <div className="text-[11px] text-muted">{m.email}</div>
                       </td>
                       <td className="px-4 py-3">
-                        {isAdmin && !isVendor ? (
+                        {isAdmin && !isVendor && m.role !== 'admin' ? (
                           <select
                             aria-label={`Role for ${m.name}`}
                             value={m.role}
-                            disabled={updateMemberMut.isPending || isLastAdmin}
-                            title={
-                              isLastAdmin ? 'Cannot demote the last active admin' : 'Change role'
-                            }
+                            disabled={updateMemberMut.isPending}
+                            title="Change role"
                             onChange={(e) =>
                               updateMemberMut.mutate({
                                 membershipId: m.membershipId,
@@ -685,7 +683,7 @@ export function SettingsPage() {
                             }
                             className="h-8 rounded-md border border-border bg-surface px-2 text-xs text-foreground disabled:opacity-60"
                           >
-                            {INTERNAL_ROLE_OPTIONS.map((r) => (
+                            {NON_ADMIN_INTERNAL_ROLES.map((r) => (
                               <option key={r} value={r}>
                                 {ROLE_LABELS[r]}
                               </option>

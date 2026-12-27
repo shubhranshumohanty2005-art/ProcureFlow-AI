@@ -8,6 +8,7 @@ export interface Env {
   // Vars & Secrets
   ENVIRONMENT: string;
   APP_URL: string;
+  ADMIN_EMAIL?: string;
   STORAGE_BACKEND?: string;
   KV_DAILY_WRITE_LIMIT?: string;
 

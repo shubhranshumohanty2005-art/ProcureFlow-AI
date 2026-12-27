@@ -7,6 +7,7 @@ import { AUDIT_ACTIONS } from '@shared/events.ts';
 import type { AppEnv } from '../../env.ts';
 import { getDb, schema } from '../../db/client.ts';
 import { fail, generateId, nowIso, ok } from '../../lib/http.ts';
+import { canEmailReceiveAdminRole, isDesignatedAdminEmail } from '../../lib/admin-guard.ts';
 import { generateOpaqueToken, sha256Hex } from '../../lib/crypto.ts';
 import { requireRoles, requireTenant } from '../../middleware/rbac.ts';
 import { logAudit } from '../../services/audit.ts';
@@ -289,6 +290,29 @@ orgRoutes.patch('/members/:membershipId', requireRoles('admin'), async (c) => {
 
   const nextRole = parsed.data.role ?? target.role;
 
+  const targetUser = await db
+    .select({
+      name: schema.users.name,
+      email: schema.users.email,
+      emailVerified: schema.users.emailVerified,
+    })
+    .from(schema.users)
+    .where(eq(schema.users.id, target.userId))
+    .get();
+
+  // Only the designated verified ADMIN_EMAIL may hold or be promoted to admin
+  if (
+    nextRole === 'admin' &&
+    !isDesignatedAdminEmail(c.env, targetUser?.email, Boolean(targetUser?.emailVerified))
+  ) {
+    return fail(
+      c,
+      'ADMIN_EMAIL_RESTRICTED',
+      'Only the designated administrator may hold the admin role.',
+      403,
+    );
+  }
+
   // Prevent vendor role escalation or converting internal members to vendor accounts
   if (parsed.data.role !== undefined && parsed.data.role !== target.role) {
     if (target.role === 'vendor' || parsed.data.role === 'vendor') {
@@ -356,12 +380,6 @@ orgRoutes.patch('/members/:membershipId', requireRoles('admin'), async (c) => {
         eq(schema.orgMemberships.orgId, tenant.orgId),
       ),
     );
-
-  const targetUser = await db
-    .select({ name: schema.users.name, email: schema.users.email })
-    .from(schema.users)
-    .where(eq(schema.users.id, target.userId))
-    .get();
 
   await logAudit(c.env.DB, {
     orgId: tenant.orgId,
@@ -495,6 +513,17 @@ orgRoutes.post('/invites', requireRoles('admin'), async (c) => {
   }
 
   const db = getDb(c.env.DB);
+  const normalizedEmail = parsed.data.email.toLowerCase();
+
+  // Only the designated ADMIN_EMAIL may ever be invited with the admin role
+  if (parsed.data.role === 'admin' && !canEmailReceiveAdminRole(c.env, normalizedEmail)) {
+    return fail(
+      c,
+      'ADMIN_EMAIL_RESTRICTED',
+      'Only the designated administrator may be invited with the admin role.',
+      403,
+    );
+  }
 
   // Verify departmentId belongs to caller's org
   if (parsed.data.departmentId) {
@@ -536,7 +565,6 @@ orgRoutes.post('/invites', requireRoles('admin'), async (c) => {
   const tokenHash = await sha256Hex(token);
   const id = generateId('inv');
   const expiresAt = new Date(Date.now() + 7 * 86400 * 1000).toISOString();
-  const normalizedEmail = parsed.data.email.toLowerCase();
 
   await db.insert(schema.invites).values({
     id,

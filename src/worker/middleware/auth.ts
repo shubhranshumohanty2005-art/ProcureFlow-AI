@@ -5,6 +5,7 @@ import type { AppEnv } from '../env.ts';
 import { getDb, schema } from '../db/client.ts';
 import { verifyFirebaseIdToken } from '../services/firebase-auth.ts';
 import { fail, generateId, nowIso } from '../lib/http.ts';
+import { resolveEffectiveRole } from '../lib/admin-guard.ts';
 
 /**
  * Authenticates requests strictly via:
@@ -116,7 +117,7 @@ export const authMiddleware = createMiddleware<AppEnv>(async (c, next) => {
         orgId: active.orgId,
         orgName: active.orgName,
         orgSlug: active.orgSlug,
-        role: active.role as Role,
+        role: resolveEffectiveRole(c.env, active.role as Role, user.email, user.emailVerified),
         departmentId: active.departmentId,
         vendorId: active.vendorId,
       });
