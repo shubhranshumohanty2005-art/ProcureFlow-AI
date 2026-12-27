@@ -157,10 +157,7 @@ export function BottlenecksPage() {
               <CardContent className="h-72">
                 <ResponsiveContainer width="100%" height="100%">
                   <BarChart
-                    data={agingBuckets.map((b) => ({
-                      ...b,
-                      valueLakhs: Number((b.valuePaise / 100_000_00).toFixed(2)),
-                    }))}
+                    data={agingBuckets}
                     margin={{ top: 8, right: 12, left: -12, bottom: 0 }}
                   >
                     <CartesianGrid strokeDasharray="3 3" stroke="rgba(148,163,184,0.2)" />
@@ -172,9 +169,10 @@ export function BottlenecksPage() {
                         border: '1px solid #e2e8f0',
                         fontSize: '12px',
                       }}
-                      formatter={(value: number, name: string) =>
-                        name === 'count' ? [value, 'Pending Steps'] : [value, name]
-                      }
+                      formatter={(value: number, _name: string, props: { payload?: { valuePaise?: number } }) => [
+                        `${value} (${formatINRCompact(props.payload?.valuePaise ?? 0)})`,
+                        'Pending Steps',
+                      ]}
                     />
                     <Bar dataKey="count" fill="#4F46E5" radius={[6, 6, 0, 0]} maxBarSize={56} />
                   </BarChart>
@@ -254,7 +252,14 @@ export function BottlenecksPage() {
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-border">
-                    {slowestApprovers.map((a) => (
+                    {slowestApprovers.length === 0 ? (
+                      <tr>
+                        <td colSpan={5} className="px-4 py-6 text-center text-xs text-muted">
+                          No approver metrics yet.
+                        </td>
+                      </tr>
+                    ) : (
+                      slowestApprovers.map((a) => (
                       <tr key={a.approverId} className="hover:bg-surface-muted/40">
                         <td className="px-4 py-3">
                           <p className="font-medium text-foreground">{a.name}</p>
@@ -279,7 +284,8 @@ export function BottlenecksPage() {
                           )}
                         </td>
                       </tr>
-                    ))}
+                    ))
+                    )}
                   </tbody>
                 </table>
               </div>
@@ -303,7 +309,14 @@ export function BottlenecksPage() {
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-border">
-                    {slowestDepartments.map((d) => (
+                    {slowestDepartments.length === 0 ? (
+                      <tr>
+                        <td colSpan={5} className="px-4 py-6 text-center text-xs text-muted">
+                          No department metrics yet.
+                        </td>
+                      </tr>
+                    ) : (
+                      slowestDepartments.map((d) => (
                       <tr key={d.departmentId} className="hover:bg-surface-muted/40">
                         <td className="px-4 py-3 font-medium text-foreground">
                           {d.departmentName}
@@ -325,7 +338,8 @@ export function BottlenecksPage() {
                           {formatINRCompact(d.valuePaise)}
                         </td>
                       </tr>
-                    ))}
+                    ))
+                    )}
                   </tbody>
                 </table>
               </div>

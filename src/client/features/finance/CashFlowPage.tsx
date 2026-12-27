@@ -304,8 +304,12 @@ export function CashFlowPage() {
           <CardContent className="max-h-[480px] overflow-y-auto space-y-2.5">
             {filteredEvents.length === 0 ? (
               <EmptyState
-                title="No events match filter"
-                description="Try selecting a different month, event type, or clearing the selected date."
+                title={data.events.length === 0 ? 'No cash-flow events yet' : 'No events match filter'}
+                description={
+                  data.events.length === 0
+                    ? 'Invoices, scheduled payouts, early-pay cutoffs, and contract renewals within the 90-day window will appear here.'
+                    : 'Try selecting a different month, event type, or clearing the selected date.'
+                }
                 icon={<FileText className="h-5 w-5" />}
               />
             ) : (

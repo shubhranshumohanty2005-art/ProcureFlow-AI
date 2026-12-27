@@ -66,7 +66,8 @@ function formatAxisValue(val: number, isCurrency?: boolean): string {
 }
 
 function EmbeddedChart({ chart }: { chart: SpendChatChart }) {
-  if (!chart.data.length) return null;
+  const hasNonZero = chart.data.some((pt) => pt.value !== 0 || (pt.secondary ?? 0) !== 0);
+  if (!chart.data.length || !hasNonZero) return null;
 
   const formatTooltip = (val: number) =>
     chart.isCurrency ? formatINR(val * 100, { decimals: false }) : `${val} ${chart.valueLabel}`;

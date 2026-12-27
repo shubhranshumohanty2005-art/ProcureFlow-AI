@@ -38,6 +38,7 @@ interface EmissionFactor {
   id: string;
   category: string;
   vendorId: string | null;
+  vendorName?: string | null;
   factorKgCo2PerInr: number;
   unit: string;
   sourceNote: string;
@@ -292,11 +293,28 @@ export function CarbonPage() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-border">
-                {data.factors.map((f) => {
+                {data.factors.length === 0 ? (
+                  <tr>
+                    <td
+                      colSpan={canEdit ? 5 : 4}
+                      className="px-4 py-8 text-center text-xs text-muted"
+                    >
+                      No emission factors available yet.
+                    </td>
+                  </tr>
+                ) : (
+                  data.factors.map((f) => {
                   const isEditing = editingId === f.id;
                   return (
                     <tr key={f.id} className="hover:bg-surface-muted/30">
-                      <td className="px-4 py-3 font-medium text-foreground">{f.category}</td>
+                      <td className="px-4 py-3 font-medium text-foreground">
+                        <div>{f.category}</div>
+                        {f.vendorId && (
+                          <div className="mt-0.5 text-[10px] font-normal text-muted">
+                            Vendor override: {f.vendorName ?? f.vendorId}
+                          </div>
+                        )}
+                      </td>
                       <td className="px-4 py-3 text-right tabular-nums">
                         {isEditing ? (
                           <Input
@@ -361,7 +379,8 @@ export function CarbonPage() {
                       )}
                     </tr>
                   );
-                })}
+                })
+                )}
               </tbody>
             </table>
           </div>

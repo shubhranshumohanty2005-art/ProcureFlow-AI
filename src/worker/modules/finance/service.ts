@@ -542,16 +542,20 @@ export function rankEarlyPayOpportunities(
         ? Number(c.vendorEarlyPayDiscountPct.toFixed(2))
         : Number(((discountPaise / c.totalPaise) * 100).toFixed(2));
 
-    const netDays = Math.max(diffDays(c.dueDate, c.invoiceDate), c.vendorPaymentTermsDays || 30);
+  const nextDays = Math.max(diffDays(c.dueDate, c.invoiceDate), c.vendorPaymentTermsDays || 30);
     const earlyDays = Math.max(diffDays(cutoffDate, c.invoiceDate), 0);
-    const daysAccelerated = Math.max(diffDays(c.dueDate, cutoffDate), 1);
+    const rawAccelerated = diffDays(c.dueDate, cutoffDate);
+    const daysAccelerated = rawAccelerated > 0 ? rawAccelerated : 0;
     const daysUntilCutoff = diffDays(cutoffDate, todayIso);
 
-    const impliedApr = calculateImpliedApr(
-      effectiveDiscountPct,
-      netDays,
-      Math.max(earlyDays, netDays - daysAccelerated),
-    );
+    const impliedApr =
+      daysAccelerated > 0
+        ? calculateImpliedApr(
+            effectiveDiscountPct,
+            nextDays,
+            Math.max(earlyDays, nextDays - daysAccelerated),
+          )
+        : 0;
 
     const exceedsHurdle = impliedApr >= hurdleRatePct;
     let recommendation: EarlyPayOpportunity['recommendation'] = 'hold_cash';
@@ -822,6 +826,7 @@ export interface CarbonFactorRow {
   id: string;
   category: string;
   vendorId: string | null;
+  vendorName?: string | null;
   factorKgCo2PerInr: number;
   unit: string;
   sourceNote: string;
@@ -938,6 +943,30 @@ export function computeCarbonEstimate(
   const avgIntensityKgPerLakhInr =
     spendLakhs > 0 ? Number((totalKgCo2e / spendLakhs).toFixed(1)) : 0;
 
+  const mergedFactors: CarbonFactorRow[] = factorRows.map((f) => ({ ...f }));
+  for (const [category, proxy] of Object.entries(DEFAULT_EMISSION_FACTORS_KG_PER_INR)) {
+    if (!categoryFactorMap.has(category)) {
+      mergedFactors.push({
+        id: `default:${category}`,
+        category,
+        vendorId: null,
+        vendorName: null,
+        factorKgCo2PerInr: proxy.factor,
+        unit: 'kg CO2e / INR',
+        sourceNote: proxy.source,
+        isCustom: false,
+        updatedAt: '',
+      });
+    }
+  }
+  mergedFactors.sort((a, b) => {
+    const catCmp = a.category.localeCompare(b.category);
+    if (catCmp !== 0) return catCmp;
+    if (!a.vendorId && b.vendorId) return -1;
+    if (a.vendorId && !b.vendorId) return 1;
+    return (a.vendorName ?? '').localeCompare(b.vendorName ?? '');
+  });
+
   return {
     isEstimate: true as const,
     methodology: 'spend_based_proxy',
@@ -949,8 +978,72 @@ export function computeCarbonEstimate(
     avgIntensityKgPerLakhInr,
     byCategory,
     byVendor,
-    factors: factorRows.map((f) => ({ ...f })),
+    factors: mergedFactors,
   };
+}
+
+// ============================================================
+// 7. MONTHLY SPEND SERIES (STRICTLY ACTUAL D1 DATA — NO SYNTHETIC WEIGHTS)
+// ============================================================
+
+export interface MonthlySpendInvoiceInput {
+  status: string;
+  invoiceDate: string;
+  paidAt: string | null;
+  totalPaise: number;
+}
+
+export interface MonthlyBudgetInput {
+  allocatedPaise: number;
+  period?: string;
+}
+
+export function computeMonthlyBudgetPaise(budgets: MonthlyBudgetInput[]): number {
+  let monthlyTotal = 0;
+  for (const b of budgets) {
+    const alloc = Math.max(b.allocatedPaise, 0);
+    if (b.period === 'annual') {
+      monthlyTotal += alloc / 12;
+    } else if (b.period === 'monthly') {
+      monthlyTotal += alloc;
+    } else {
+      monthlyTotal += alloc / 3;
+    }
+  }
+  return Math.max(Math.round(monthlyTotal), 0);
+}
+
+/**
+ * Builds the 6-month actual spend vs monthly budget series from real invoice rows.
+ * Months without qualifying invoices strictly report `spendPaise: 0` (never fabricated).
+ */
+export function buildMonthlySpendSeries(
+  invRows: MonthlySpendInvoiceInput[],
+  budgetRows: MonthlyBudgetInput[],
+  now: Date = new Date(),
+): { month: string; spendPaise: number; budgetPaise: number }[] {
+  const monthlyBudgetPaise = computeMonthlyBudgetPaise(budgetRows);
+  const months: { key: string; label: string }[] = [];
+
+  for (let i = 5; i >= 0; i--) {
+    const d = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - i, 1));
+    const key = d.toISOString().slice(0, 7);
+    const label = d.toLocaleDateString('en-IN', { month: 'short', timeZone: 'UTC' });
+    months.push({ key, label });
+  }
+
+  const bucket = new Map<string, number>();
+  for (const inv of invRows) {
+    if (!['paid', 'approved_to_pay', 'scheduled'].includes(inv.status)) continue;
+    const dateKey = (inv.paidAt ?? inv.invoiceDate).slice(0, 7);
+    bucket.set(dateKey, (bucket.get(dateKey) ?? 0) + inv.totalPaise);
+  }
+
+  return months.map((m) => ({
+    month: m.label,
+    spendPaise: bucket.get(m.key) ?? 0,
+    budgetPaise: monthlyBudgetPaise,
+  }));
 }
 
 // Re-export helper used by dashboard builder
