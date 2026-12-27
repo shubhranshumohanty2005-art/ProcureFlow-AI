@@ -24,6 +24,7 @@ import { useTheme } from '@/app/ThemeProvider';
 import { cn } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
+import { FlowFieldBackdrop } from '@/components/layout/FlowFieldBackdrop';
 
 export function AppLayout() {
   const { user, logout, switchOrg } = useAuth();
@@ -73,7 +74,7 @@ export function AppLayout() {
   }, [activeRole]);
 
   const sidebarContent = (
-    <div className="flex h-full flex-col bg-surface border-r border-border">
+    <div className="flex h-full flex-col bg-surface border-r border-border dark:bg-[#0d1117]/82 dark:backdrop-blur-md dark:border-white/[0.08]">
       {/* Brand */}
       <div className="flex h-14 items-center justify-between px-4 border-b border-border shrink-0">
         <Link to="/dashboard" className="flex items-center gap-2.5 overflow-hidden">
@@ -178,9 +179,11 @@ export function AppLayout() {
   );
 
   return (
-    <div className="flex h-screen w-full overflow-hidden bg-background">
+    <div className="relative flex h-screen w-full overflow-hidden bg-background dark:bg-transparent">
+      {theme === 'dark' && <FlowFieldBackdrop />}
+
       {/* Desktop sidebar */}
-      <aside className={cn('hidden lg:block shrink-0 transition-all duration-200', collapsed ? 'w-16' : 'w-60')}>
+      <aside className={cn('relative z-10 hidden lg:block shrink-0 transition-all duration-200', collapsed ? 'w-16' : 'w-60')}>
         {sidebarContent}
       </aside>
 
@@ -202,9 +205,9 @@ export function AppLayout() {
       )}
 
       {/* Main area */}
-      <div className="flex flex-1 flex-col min-w-0 overflow-hidden">
+      <div className="relative z-20 flex flex-1 flex-col min-w-0 overflow-hidden">
         {/* Top bar */}
-        <header className="flex h-14 items-center justify-between gap-3 border-b border-border bg-surface px-4 lg:px-6 shrink-0">
+        <header className="flex h-14 items-center justify-between gap-3 border-b border-border bg-surface px-4 lg:px-6 shrink-0 dark:border-white/[0.08] dark:bg-[#0d1117]/80 dark:backdrop-blur-md">
           <div className="flex items-center gap-2 min-w-0">
             <button
               onClick={() => setMobileOpen(true)}
