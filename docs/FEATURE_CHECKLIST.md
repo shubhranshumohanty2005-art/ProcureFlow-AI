@@ -1,19 +1,19 @@
-# ProcureFlow AI — Feature Audit Checklist (v1.0.1)
+# ProcureFlow AI — Feature Audit Checklist (v1.3.0)
 
-> Every status below reflects **actual verification performed during the v1.0.1 audit**.
-> Live Chrome visual inspection could not run in this environment because Chrome remote debugging (`DevToolsActivePort`) was unavailable — visual UI layout checks across desktop/mobile viewports are noted honestly below.
+> Every status below reflects **actual verification performed during the v1.3.0 cleanup & audit**.
+> Live Chrome visual click-through across all screens could not run in this environment because no browser session was connected — interactive UI checks are noted honestly below.
 
 Status legend:
-- **working** — verified through real API execution, unit/SSR tests, and build
+- **working** — verified through real API execution, unit/integration/SSR tests, and build
 - **fixed** — bug or risk found during audit, fixed at root cause, and re-verified
-- **partial** — works locally/with fallback, pending optional external service enablement
+- **partial** — works locally/with fallback, pending optional external service enablement or live browser click-through
 - **not tested** — requires external credentials/services not configured or live browser debugging
 
 | # | Feature | Status | How it was tested | Notes |
 |---|---|---|---|---|
-| 1 | Multi-company accounts | working | Live API (`admin@acme.in` vs `ops@nimbus.in`) | Strictly isolated by server `orgId`: Acme=6 vendors, Nimbus=0 vendors |
-| 2 | Role-based access (6 roles) | working | Live API across `admin`, `manager`, `finance`, `warehouse`, `employee`, `vendor` | Zero 5xx across core APIs; Employee blocked from `/org/audit-logs` (`403 FORBIDDEN`) |
-| 3 | Onboarding & invites | fixed | Live API (`POST /api/org/invites`) + code audit | Fixed HTML escaping of org name and honest `emailSent`/`emailWarning` status when Gmail SMTP is unconfigured |
+| 1 | Multi-company accounts | working | Remote D1 (`acme-india`, `nimbus-retail`, `omm`) + live P2P (`verify-live-p2p.mjs`) + unit/integration tests | Strictly isolated by server `orgId`; cross-org IDOR guards verified across all 5 modules |
+| 2 | Role-based access (6 roles) | working | Unit/integration tests (148/148) + live P2P + role-filtered sidebar & vendor route redirect | `vendor` blocked (`403`) on internal procurement, finance, org, and operations endpoints |
+| 3 | Onboarding & invites | working | Live E2E (`verify-live-p2p.mjs` onboarded 5 roles via invites) + `auth.test.ts` + `org.test.ts` | Invite acceptance checks matching email, expiry, atomic claim, and `orgId` scoping for `departmentId`/`vendorId` |
 | 4 | Google login (Firebase) | not tested | Build verified + Firebase Web config added to `.env` | Live Google OAuth popup requires manual browser sign-in with Google provider enabled in Firebase Console & authorized domain `procureflow-ai.codesentinel-app.workers.dev` |
 | 5 | Email OTP (6-digit) | working | Live Worker (`POST /api/auth/otp/request` → `200 { sent: true, expiresInSeconds: 300 }`) + `security.test.ts` | Verified **real Gmail SMTP send** from production Cloudflare Worker (`smtp.gmail.com:465` implicit TLS via `cloudflare:sockets`). Zero OTP/password leakage; global `400/day` cap active |
 | 6 | Purchase requests | working | Live E2E (`verify-live-p2p.mjs`: `PR-2026-0001` `pending_approval`) + `procurement.test.ts` | Verified in isolated live production org; integer paise totals computed server-side |
@@ -24,8 +24,8 @@ Status legend:
 | 11 | Vendor scorecards | working | Live API (`GET /sourcing/vendors/vnd_techcore`) + `sourcing.test.ts` | Quality, delivery, price, and risk breakdown returned |
 | 12 | Quotes | working | Live E2E (`verify-live-p2p.mjs`: created & selected `201`) + `sourcing.test.ts` | Verified end-to-end in live production |
 | 13 | Purchase orders | working | Live E2E (`verify-live-p2p.mjs`: `PO-2026-0201` created & issued) + `sourcing.test.ts` | Split-order detection tested (crossing ₹2L within 7 days) |
-| 14 | Delivery receipts (GRN) | working | Live E2E (`verify-live-p2p.mjs`: `GRN-2026-4376721` confirmed by warehouse) + `operations.test.ts` | Verified end-to-end in live production |
-| 15 | Invoice upload & extraction | partial | Live E2E (`verify-file-persistence.mjs` **10/10** + `verify-live-p2p.mjs` `matched`/`exact_match`) | Persistent **Cloudflare KV** (`FILES_KV`, 5 MB max, MIME allowlist, D1 `file_objects`) verified across real Worker redeploy (`sha256Match=true`, unauth `401`, cross-org `404`). Note: in live P2P run, `POST /invoices/extract` returned `usedAi=false` (fell back cleanly to deterministic parser) — exact Workers AI inference response still marked partial |
+| 14 | Delivery receipts (GRN) | working | Live E2E (`verify-live-p2p.mjs`: `GRN-2026-5956BD5` confirmed by warehouse) + `operations.test.ts` | Verified end-to-end in live production |
+| 15 | Invoice upload & extraction | partial | Live E2E (`verify-file-persistence.mjs` **10/10** + `verify-live-p2p.mjs` `matched`/`exact_match`) + `operations.test.ts` | `SAMPLE_PRESETS` removed; supports `multipart/form-data` KV upload; honest `N/A` confidence when absent. In live P2P run, `POST /invoices/extract` returned `usedAi=false` (clean deterministic fallback) |
 | 16 | 3-way match | working | Live E2E (`verify-live-p2p.mjs`: `status=matched`, `matchStatus=exact_match`, `fraudScore=10`) + `operations.test.ts` | Verified end-to-end from PR to `approved_to_pay` (ready to pay) |
 | 17 | Duplicate & fraud detection | working | Live API (`GET /operations/fraud-alerts`) + `operations.test.ts` | Duplicate invoice, bank change, split order, round-sum, and weekend checks verified |
 | 18 | Vendor risk score | working | Live API (`POST /sourcing/vendors/vnd_bharatlog/recalculate-risk` → `risk=68`) + `sourcing.test.ts` | Deterministic 0–100 score from late deliveries, error rate, and bank change |
@@ -48,7 +48,7 @@ Status legend:
 | 35 | Carbon estimate | working | Live API (`GET /finance/carbon` → `disclaimer` present) + `finance.test.ts` | Clearly labelled rough spend-based proxy with editable factors |
 | 36 | Audit log | working | Live API (`GET /org/audit-logs`: admin `200`, employee `403`) | Append-only history across state transitions |
 | 37 | Settings | working | Live API (`GET /org/departments`, `GET /org/members`) | 5 departments, 6 members in Acme India |
-| 38 | Landing page | working | Live HTTP (`200 text/html`, `og:title` present) + `LandingPage.test.tsx` (4/4 SSR tests) | All 11 sections, auth-aware CTAs, demo button hidden when `VITE_DEMO_MODE=false`. Full visual/mobile screenshot pending Chrome remote debugging |
+| 38 | Landing page | working | Live HTTP (`200`, clean bundle `/assets/index-CECWQPHX.js`) + `LandingPage.test.tsx` (4/4 SSR tests) | Demo button, `VITE_DEMO_MODE`, `TechCore`, and fake IDs removed; uses generic illustrative copy. Full visual/mobile click-through pending live browser session |
 
 ## Features Still Partial or Not Tested
 - **Partial:**
@@ -58,10 +58,17 @@ Status legend:
 - **Not tested:**
   - `#4 Google login (Firebase)` — Requires manual browser OAuth sign-in after enabling Google provider & authorized domain in Firebase Console.
   - `#32 Telegram alerts` — Requires `TELEGRAM_BOT_TOKEN` & `TELEGRAM_WEBHOOK_SECRET` Worker secrets.
+  - Interactive browser UI click-through across all screens (desktop/mobile viewports, theme toggle, modals, forms) — API, D1 persistence, RBAC, and SSR verified, but manual Chrome session still recommended.
 - **Redis Cache (`v1.2.0`):** TLS-enforced Redis TCP client (`cloudflare:sockets`) & local `docker-compose.yml` `redis:7-alpine` service are fully built and unit-tested (`6/6`). **Redis caching is active locally only** (`cacheActiveLocallyOnly: true` in production) because Redis Cloud Free does not support TLS.
 
 ## Production Safety Checks Verified
-- `DEMO_MODE=false` enforced on production Cloudflare Worker (`GET /api/auth/me` with `X-Demo-User` returns **`401 UNAUTHORIZED`**; `authMiddleware` now requires **both** `DEMO_MODE === 'true'` and `ENVIRONMENT !== 'production'`).
-- Without `SMTP_USER` & `SMTP_PASS` in production, OTP requests return `503 EMAIL_NOT_CONFIGURED`, delete the unused OTP row, and **never log or leak passwords, OTP codes, or approval links**.
+- **Demo login & switcher completely removed** across client, server, env types, and config (0 matches in `src/` and production bundle `/assets/index-CECWQPHX.js`).
+  - `GET /api/auth/me` with `X-Demo-User: admin@acme.in` returns **`401 UNAUTHORIZED`**.
+  - `GET /api/auth/demo-users` returns **`404 NOT FOUND`**.
+  - `POST /api/auth/otp/verify` never returns `demoBearerToken`; `GET /api/auth/me` never returns `isDemoAuth`; `/api/health` never exposes `demoMode`.
+  - Top bar shows the signed-in user's real organization name & role (org switcher appears only when the user belongs to multiple orgs).
+- **Existing real accounts verified intact in remote D1** (8 active memberships across `acme-india`, `nimbus-retail`, and `omm`, including `mohantyshubhranshu2005@gmail.com` as `admin` in `omm`).
+- **Live end-to-end P2P flow (`scripts/verify-live-p2p.mjs`)** passed **12/12** against production `https://procureflow-ai.codesentinel-app.workers.dev` and cleaned up all 5 ephemeral Firebase Auth users and the temporary D1 org.
+- **Hardcoded/fake data removed** across all 5 modules: `SAMPLE_PRESETS` (Invoices), `SAMPLE_CONTRACT_TEXT` (Contracts), `SAMPLE_PROMPTS` (Quick Request), synthetic `[0.76..1.0]` monthly spend weights (Finance), `TechCore`/`29AABCT1332L1Z5`/fake IDs (Landing), `Acme India` placeholders (Onboarding), and `0.7` fake confidence defaults (Schemas/Invoices).
 - Persistent file storage uses **Cloudflare KV** (`FILES_KV`, `STORAGE_BACKEND="kv"`) — live persistence across a real Worker redeploy verified `10/10` (`sha256Match=true`, unauth `401`, cross-org `404`). Temporary memory warning hides automatically when `ephemeralStorage: false`.
 - **Redis caching** uses `cloudflare:sockets` with **TLS strictly required in production** (`cacheActiveLocallyOnly: true` until a TLS-enabled Redis host is configured); local `docker-compose.yml` runs `redis:7-alpine` (30 MB LRU).
