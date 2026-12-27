@@ -72,6 +72,9 @@ describe('KiboriLandingPage (ProcureFlow AI)', () => {
       expect(html).toContain(`<div class="big">${chapter}</div>`);
     }
 
+    // Guard against null .lk-v selector that previously halted loader at 86%
+    expect(html).toContain('if (!el) return;');
+
     // No leftover woodshop contact details or fake demo/cert claims
     expect(html).not.toContain('hello@kibori.jp');
     expect(html).not.toContain('Nishijin, Kyoto');

@@ -24731,6 +24731,7 @@ const lockupEl = document.getElementById('lockup');
 const lkGlyphs = [];
 {
   const wrap = (el, re, kind) => {
+    if (!el) return;
     const parts = el.textContent.split(re);
     el.textContent = '';
     for (const t of parts){
