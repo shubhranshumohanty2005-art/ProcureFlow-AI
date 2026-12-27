@@ -70,13 +70,13 @@ export function OnboardingPage() {
                     setName(e.target.value);
                     setSlug(e.target.value.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, ''));
                   }}
-                  placeholder="Acme India Pvt Ltd"
+                  placeholder="Your Company Pvt Ltd"
                   required
                 />
               </div>
               <div className="space-y-1">
                 <Label htmlFor="org-slug">Workspace URL slug</Label>
-                <Input id="org-slug" value={slug} onChange={(e) => setSlug(e.target.value)} placeholder="acme-india" required />
+                <Input id="org-slug" value={slug} onChange={(e) => setSlug(e.target.value)} placeholder="your-company" required />
               </div>
               <Button type="submit" className="w-full" disabled={busy}>Create Workspace</Button>
             </form>

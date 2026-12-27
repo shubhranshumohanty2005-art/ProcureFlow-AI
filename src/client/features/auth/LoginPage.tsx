@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { toast } from 'sonner';
-import { ArrowRight, KeyRound, Mail, ShieldCheck, Sparkles, UserCheck } from 'lucide-react';
+import { KeyRound, Mail, ShieldCheck, Sparkles } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input, Label } from '@/components/ui/input';
@@ -14,23 +14,13 @@ import {
   signInWithGoogleFirebase,
 } from '@/lib/firebase';
 
-const DEMO_USERS = [
-  { email: 'admin@acme.in', name: 'Ananya Rao', role: 'Admin', desc: 'Full platform & fraud controls' },
-  { email: 'manager@acme.in', name: 'Vikram Mehta', role: 'Manager', desc: 'Approvals & team budget' },
-  { email: 'finance@acme.in', name: 'Priya Sharma', role: 'Finance', desc: 'Invoices, match & payments' },
-  { email: 'warehouse@acme.in', name: 'Karthik Nair', role: 'Warehouse', desc: 'Goods receipts & inventory' },
-  { email: 'employee@acme.in', name: 'Rohan Verma', role: 'Employee', desc: 'Create purchase requests' },
-  { email: 'vendor@techcore.in', name: 'Deepak Joshi', role: 'Vendor', desc: 'Vendor portal & quotes' },
-];
-
 export function LoginPage() {
-  const { loginWithDemoEmail, loginWithToken } = useAuth();
+  const { loginWithToken } = useAuth();
   const navigate = useNavigate();
 
   const [email, setEmail] = useState('');
   const [otpSent, setOtpSent] = useState(false);
   const [code, setCode] = useState('');
-  const [devCode, setDevCode] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
   async function handleGoogleLogin() {
@@ -52,11 +42,10 @@ export function LoginPage() {
     if (!email.trim()) return;
     setBusy(true);
     try {
-      const res = await api.post<{ sent: boolean; devCode?: string }>('/auth/otp/request', {
+      await api.post<{ sent: boolean }>('/auth/otp/request', {
         email: email.trim(),
       });
       setOtpSent(true);
-      if (res.devCode) setDevCode(res.devCode);
       toast.success('6-digit verification code sent to your email');
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'Failed to send code');
@@ -71,14 +60,11 @@ export function LoginPage() {
     try {
       const res = await api.post<{
         customToken: string | null;
-        demoBearerToken?: string;
       }>('/auth/otp/verify', { email: email.trim(), code: code.trim() });
 
       if (res.customToken && isFirebaseConfigured) {
         const idToken = await signInWithFirebaseCustomToken(res.customToken);
         await loginWithToken(idToken);
-      } else if (res.demoBearerToken) {
-        await loginWithToken(res.demoBearerToken);
       } else {
         throw new Error('Authentication backend requires Firebase service account config.');
       }
@@ -86,19 +72,6 @@ export function LoginPage() {
       navigate('/dashboard');
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'Verification failed');
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function handleDemoClick(demoEmail: string) {
-    setBusy(true);
-    try {
-      await loginWithDemoEmail(demoEmail);
-      toast.success(`Signed in as ${demoEmail}`);
-      navigate('/dashboard');
-    } catch {
-      toast.error('Demo sign-in failed. Ensure local D1 is migrated and seeded.');
     } finally {
       setBusy(false);
     }
@@ -219,11 +192,6 @@ export function LoginPage() {
                 </form>
               ) : (
                 <form onSubmit={(e) => void handleVerifyOtp(e)} className="space-y-3">
-                  {devCode && (
-                    <div className="rounded-lg bg-amber-50 dark:bg-amber-950/50 border border-amber-200 dark:border-amber-800 px-3 py-2 text-xs text-amber-800 dark:text-amber-300">
-                      Local demo OTP code: <strong className="font-mono tracking-widest">{devCode}</strong>
-                    </div>
-                  )}
                   <div className="space-y-1.5">
                     <Label htmlFor="otp">Enter 6-digit code sent to {email}</Label>
                     <Input
@@ -250,35 +218,6 @@ export function LoginPage() {
               )}
             </CardContent>
           </Card>
-
-          {/* Instant Demo Role Access */}
-          {import.meta.env.VITE_DEMO_MODE === 'true' && (
-            <Card>
-              <CardHeader className="pb-2">
-                <CardTitle className="flex items-center gap-2 text-sm">
-                  <UserCheck className="h-4 w-4 text-[#4F46E5]" />
-                  Explore Acme India Demo (6 roles)
-                </CardTitle>
-                <CardDescription>Click any persona to inspect the seeded workspace.</CardDescription>
-              </CardHeader>
-              <CardContent className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                {DEMO_USERS.map((u) => (
-                  <button
-                    key={u.email}
-                    disabled={busy}
-                    onClick={() => void handleDemoClick(u.email)}
-                    className="flex flex-col items-start rounded-lg border border-border bg-surface p-2.5 text-left transition-colors hover:border-[#4F46E5] hover:bg-indigo-50/40 dark:hover:bg-indigo-950/30 cursor-pointer"
-                  >
-                    <div className="flex w-full items-center justify-between">
-                      <span className="text-xs font-semibold text-foreground">{u.role}</span>
-                      <ArrowRight className="h-3 w-3 text-muted" />
-                    </div>
-                    <span className="text-[11px] text-muted truncate w-full">{u.desc}</span>
-                  </button>
-                ))}
-              </CardContent>
-            </Card>
-          )}
         </div>
       </div>
     </div>

@@ -490,6 +490,19 @@ export function BudgetsPage() {
   );
 }
 
+function getCurrentFiscalDefaults(now: Date = new Date()) {
+  const month = now.getUTCMonth(); // 0=Jan .. 11=Dec
+  const year = now.getUTCFullYear();
+  // Indian financial year runs April (month 3) through March (month 2)
+  const fyEndYear = month >= 3 ? year + 1 : year;
+  const fyShort = String(fyEndYear).slice(-2);
+  const fyQuarter = Math.floor(((month + 9) % 12) / 3) + 1;
+  return {
+    fiscalYear: `FY${fyEndYear}`,
+    periodKey: `FY${fyShort}-Q${fyQuarter}`,
+  };
+}
+
 function BudgetModal({
   departments,
   initial,
@@ -501,16 +514,17 @@ function BudgetModal({
   onClose: () => void;
   onSaved: () => void;
 }) {
+  const defaults = getCurrentFiscalDefaults();
   const [departmentId, setDepartmentId] = useState(
     initial?.departmentId ?? departments[0]?.id ?? '',
   );
-  const [fiscalYear, setFiscalYear] = useState(initial?.fiscalYear ?? 'FY2026');
+  const [fiscalYear, setFiscalYear] = useState(initial?.fiscalYear ?? defaults.fiscalYear);
   const [period, setPeriod] = useState<'annual' | 'quarterly' | 'monthly'>(
     initial?.period ?? 'quarterly',
   );
-  const [periodKey, setPeriodKey] = useState(initial?.periodKey ?? 'FY26-Q4');
+  const [periodKey, setPeriodKey] = useState(initial?.periodKey ?? defaults.periodKey);
   const [allocatedRupees, setAllocatedRupees] = useState(
-    initial ? String(paiseToRupees(initial.allocatedPaise)) : '500000',
+    initial ? String(paiseToRupees(initial.allocatedPaise)) : '',
   );
   const [alertThresholdPct, setAlertThresholdPct] = useState(
     initial ? String(initial.alertThresholdPct) : '80',
@@ -520,9 +534,9 @@ function BudgetModal({
     mutationFn: () =>
       api.post('/procurement/budgets', {
         departmentId,
-        fiscalYear,
+        fiscalYear: fiscalYear.trim(),
         period,
-        periodKey,
+        periodKey: periodKey.trim(),
         allocatedPaise: rupeesToPaise(Number(allocatedRupees)),
         alertThresholdPct: Number(alertThresholdPct),
       }),
@@ -534,6 +548,25 @@ function BudgetModal({
       toast.error(err instanceof ApiClientError ? err.message : 'Failed to save budget');
     },
   });
+
+  function handleSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    if (!departmentId) {
+      toast.error('Please select a department');
+      return;
+    }
+    const amt = Number(allocatedRupees);
+    if (!Number.isFinite(amt) || amt <= 0) {
+      toast.error('Allocated amount must be greater than zero');
+      return;
+    }
+    const thresh = Number(alertThresholdPct);
+    if (!Number.isInteger(thresh) || thresh < 10 || thresh > 100) {
+      toast.error('Alert threshold must be a whole number between 10 and 100');
+      return;
+    }
+    saveMutation.mutate();
+  }
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/45 p-4 backdrop-blur-[2px]">
@@ -549,10 +582,7 @@ function BudgetModal({
 
         <form
           className="space-y-4"
-          onSubmit={(e) => {
-            e.preventDefault();
-            saveMutation.mutate();
-          }}
+          onSubmit={handleSubmit}
         >
           <div className="space-y-1.5">
             <Label>Department</Label>
@@ -597,7 +627,7 @@ function BudgetModal({
               value={periodKey}
               disabled={Boolean(initial)}
               onChange={(e) => setPeriodKey(e.target.value)}
-              placeholder="FY26-Q4"
+              placeholder={defaults.periodKey}
               required
             />
           </div>
@@ -608,6 +638,7 @@ function BudgetModal({
               <Input
                 type="number"
                 min={1}
+                placeholder="e.g. 500000"
                 value={allocatedRupees}
                 onChange={(e) => setAllocatedRupees(e.target.value)}
                 required
@@ -630,7 +661,7 @@ function BudgetModal({
             <Button type="button" variant="outline" onClick={onClose}>
               Cancel
             </Button>
-            <Button type="submit" disabled={saveMutation.isPending}>
+            <Button type="submit" disabled={saveMutation.isPending || departments.length === 0}>
               {saveMutation.isPending ? 'Saving...' : 'Save Budget'}
             </Button>
           </div>
@@ -698,6 +729,10 @@ function RuleModal({
           className="space-y-4"
           onSubmit={(e) => {
             e.preventDefault();
+            if (maxRupees.trim() && Number(maxRupees) < (Number(minRupees) || 0)) {
+              toast.error('Max amount must be greater than or equal to min amount');
+              return;
+            }
             saveMutation.mutate();
           }}
         >

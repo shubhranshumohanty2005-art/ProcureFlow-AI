@@ -1,4 +1,7 @@
-import { describe, expect, it } from 'vitest';
+import { Hono } from 'hono';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import type { AppEnv, Env } from '../../env.ts';
+import { sha256Hex } from '../../lib/crypto.ts';
 import {
   PR_TRANSITIONS,
   assertTransition,
@@ -7,6 +10,7 @@ import {
 } from '@shared/state-machines.ts';
 import {
   computeBottleneckAnalytics,
+  computeBudgetReleaseOnCancel,
   computeBudgetUtilization,
   computePrTotals,
   detectDuplicatesPure,
@@ -15,6 +19,199 @@ import {
   type ApprovalRuleRow,
   type OrgMemberCandidate,
 } from './service.ts';
+
+type ProcTableKey =
+  | 'departments'
+  | 'orgMemberships'
+  | 'users'
+  | 'approvalRules'
+  | 'emailApprovalTokens'
+  | 'approvalSteps'
+  | 'purchaseRequests'
+  | 'purchaseRequestItems'
+  | 'budgets';
+
+const procStore: Record<ProcTableKey, Record<string, unknown>[]> = {
+  departments: [],
+  orgMemberships: [],
+  users: [],
+  approvalRules: [],
+  emailApprovalTokens: [],
+  approvalSteps: [],
+  purchaseRequests: [],
+  purchaseRequestItems: [],
+  budgets: [],
+};
+
+function resetProcStore() {
+  for (const k of Object.keys(procStore) as ProcTableKey[]) {
+    procStore[k] = [];
+  }
+}
+
+function getProcTableKey(t: unknown): ProcTableKey {
+  const name =
+    t && typeof t === 'object' ? (t as Record<symbol, string>)[Symbol.for('drizzle:Name')] : '';
+  switch (name) {
+    case 'departments':
+      return 'departments';
+    case 'org_memberships':
+      return 'orgMemberships';
+    case 'users':
+      return 'users';
+    case 'approval_rules':
+      return 'approvalRules';
+    case 'email_approval_tokens':
+      return 'emailApprovalTokens';
+    case 'approval_steps':
+      return 'approvalSteps';
+    case 'purchase_requests':
+      return 'purchaseRequests';
+    case 'purchase_request_items':
+      return 'purchaseRequestItems';
+    case 'budgets':
+      return 'budgets';
+    default:
+      throw new Error(`Unexpected table: ${String(name)}`);
+  }
+}
+
+function extractProcConds(expr: unknown): { col: string; op: 'eq' | 'isNull'; val?: unknown }[] {
+  if (!expr || typeof expr !== 'object') return [];
+  const chunks = (expr as { queryChunks?: unknown[] }).queryChunks;
+  if (!Array.isArray(chunks)) return [];
+  const out: { col: string; op: 'eq' | 'isNull'; val?: unknown }[] = [];
+  let pendingCol: string | null = null;
+  for (const chunk of chunks) {
+    if (chunk && typeof chunk === 'object' && 'queryChunks' in chunk) {
+      out.push(...extractProcConds(chunk));
+      continue;
+    }
+    if (chunk && typeof chunk === 'object' && 'name' in chunk && 'table' in chunk) {
+      const snake = (chunk as { name: string }).name;
+      pendingCol = snake.replace(/_([a-z])/g, (_, ch: string) => ch.toUpperCase());
+      continue;
+    }
+    if (chunk && typeof chunk === 'object' && 'value' in chunk) {
+      const val = (chunk as { value: unknown }).value;
+      if (Array.isArray(val) && val.some((s) => typeof s === 'string' && s.toLowerCase().includes('is null'))) {
+        if (pendingCol) {
+          out.push({ col: pendingCol, op: 'isNull' });
+          pendingCol = null;
+        }
+        continue;
+      }
+      if (pendingCol && !Array.isArray(val)) {
+        out.push({ col: pendingCol, op: 'eq', val });
+        pendingCol = null;
+      }
+    }
+  }
+  return out;
+}
+
+function matchesProc(row: Record<string, unknown>, expr: unknown): boolean {
+  return extractProcConds(expr).every((c) =>
+    c.op === 'isNull' ? row[c.col] === null || row[c.col] === undefined : row[c.col] === c.val,
+  );
+}
+
+vi.mock('../../db/client.ts', async () => {
+  const actual = await vi.importActual('../../db/client.ts');
+  return {
+    ...(actual as Record<string, unknown>),
+    getDb: () => ({
+      select: () => {
+        let key: ProcTableKey | null = null;
+        let whereExpr: unknown;
+        const run = () =>
+          key ? procStore[key].filter((r) => (whereExpr ? matchesProc(r, whereExpr) : true)) : [];
+        const chain = {
+          from(t: unknown) {
+            key = getProcTableKey(t);
+            return chain;
+          },
+          innerJoin() {
+            return chain;
+          },
+          where(e: unknown) {
+            whereExpr = e;
+            return chain;
+          },
+          orderBy() {
+            return chain;
+          },
+          all: async () => run(),
+          get: async () => run()[0] ?? undefined,
+        };
+        return chain;
+      },
+      insert: (t: unknown) => {
+        const key = getProcTableKey(t);
+        return {
+          values: async (val: Record<string, unknown>) => {
+            procStore[key].push({ ...val });
+          },
+        };
+      },
+      update: (t: unknown) => {
+        const key = getProcTableKey(t);
+        let patch: Record<string, unknown> = {};
+        let whereExpr: unknown;
+        const apply = () => {
+          const updated: Record<string, unknown>[] = [];
+          for (const row of procStore[key]) {
+            if (whereExpr ? matchesProc(row, whereExpr) : true) {
+              Object.assign(row, patch);
+              updated.push({ ...row });
+            }
+          }
+          return updated;
+        };
+        const chain = {
+          set(p: Record<string, unknown>) {
+            patch = p;
+            return chain;
+          },
+          where(e: unknown) {
+            whereExpr = e;
+            return chain;
+          },
+          returning: () => ({
+            get: async () => apply()[0] ?? undefined,
+            all: async () => apply(),
+          }),
+          then: (res: (v: unknown) => void, rej: (e: unknown) => void) =>
+            Promise.resolve(apply()).then(res, rej),
+        };
+        return chain;
+      },
+      delete: (t: unknown) => {
+        const key = getProcTableKey(t);
+        return {
+          where: async (e: unknown) => {
+            procStore[key] = procStore[key].filter((r) => !matchesProc(r, e));
+          },
+        };
+      },
+    }),
+  };
+});
+
+vi.mock('../../services/audit.ts', () => ({
+  logAudit: vi.fn(async () => undefined),
+  createNotification: vi.fn(async () => undefined),
+}));
+
+vi.mock('../../services/redis-cache.ts', () => ({
+  invalidateOrgCache: vi.fn(async () => undefined),
+  withCache: async (_env: unknown, _key: unknown, _ttl: number, fn: () => Promise<unknown>) => ({
+    value: await fn(),
+    cached: false,
+  }),
+}));
+
+import { procurementRoutes } from './routes.ts';
 
 describe('computePrTotals (integer paise server calculation)', () => {
   it('computes exact line item totals and overall PR total in integer paise', () => {
@@ -417,5 +614,249 @@ describe('Budget utilization & bottleneck analytics', () => {
     expect(analytics.agingBuckets.find((b) => b.bucket === '> 72h')?.count).toBe(1);
     expect(analytics.slowestApprovers[0]?.name).toBe('Rohan');
     expect(analytics.slowestDepartments[0]?.departmentName).toBe('Operations');
+  });
+
+  it('excludes vendor and non-approver specificUserId when picking approvers', () => {
+    const members: OrgMemberCandidate[] = [
+      {
+        userId: 'usr_vendor',
+        name: 'External Vendor',
+        email: 'v@vendor.test',
+        role: 'vendor',
+        departmentId: null,
+        status: 'active',
+      },
+      {
+        userId: 'usr_emp',
+        name: 'Regular Employee',
+        email: 'e@company.test',
+        role: 'employee',
+        departmentId: 'dept_eng',
+        status: 'active',
+      },
+      {
+        userId: 'usr_fin',
+        name: 'Finance Lead',
+        email: 'f@company.test',
+        role: 'finance',
+        departmentId: null,
+        status: 'active',
+      },
+    ];
+
+    const pickedVendor = pickApproverForPlan(
+      {
+        ruleId: 'r1',
+        ruleName: 'Rule',
+        approverRole: 'manager',
+        specificUserId: 'usr_vendor',
+        autoEscalateHours: 24,
+        priority: 10,
+      },
+      members,
+      'usr_req',
+      'dept_eng',
+    );
+    expect(pickedVendor?.userId).toBe('usr_fin');
+
+    const pickedEmp = pickApproverForPlan(
+      {
+        ruleId: 'r2',
+        ruleName: 'Rule',
+        approverRole: 'manager',
+        specificUserId: 'usr_emp',
+        autoEscalateHours: 24,
+        priority: 10,
+      },
+      members,
+      'usr_req',
+      'dept_eng',
+    );
+    expect(pickedEmp?.userId).toBe('usr_fin');
+  });
+
+  it('computes budget committed release when approved/rfq_sent PR is cancelled', () => {
+    expect(computeBudgetReleaseOnCancel('approved', 500_000, 200_000)).toBe(300_000);
+    expect(computeBudgetReleaseOnCancel('rfq_sent', 100_000, 250_000)).toBe(0);
+    expect(computeBudgetReleaseOnCancel('draft', 500_000, 200_000)).toBe(500_000);
+    expect(computeBudgetReleaseOnCancel('pending_approval', 500_000, 200_000)).toBe(500_000);
+  });
+});
+
+describe('procurementRoutes RBAC & cross-tenant isolation', () => {
+  const procEnv: Env = {
+    DB: {} as D1Database,
+    AI: {} as Ai,
+    ENVIRONMENT: 'test',
+    APP_URL: 'http://localhost:5173',
+    DEMO_MODE: 'false',
+    AI_MODEL_PRIMARY: '@cf/meta/llama-3.3-70b-instruct-fp8-fast',
+    AI_MODEL_FAST: '@cf/meta/llama-3.1-8b-instruct',
+    AI_MODEL_VISION: '@cf/meta/llama-3.2-11b-vision-instruct',
+  };
+
+  function makeProcApp(role: 'admin' | 'employee' | 'manager' | 'finance' | 'warehouse' | 'vendor', userId = 'usr_actor', orgId = 'org_a') {
+    const app = new Hono<AppEnv>();
+    app.use('*', async (c, next) => {
+      c.set('requestId', 'req-proc-test');
+      c.set('user', {
+        id: userId,
+        firebaseUid: null,
+        email: `${userId}@example.com`,
+        name: userId,
+        avatarUrl: null,
+        emailVerified: true,
+        telegramChatId: null,
+      });
+      c.set('tenant', {
+        orgId,
+        orgName: 'Org A',
+        orgSlug: 'org-a',
+        role,
+        departmentId: 'dept_a',
+        vendorId: role === 'vendor' ? 'vnd_1' : null,
+      });
+      c.set('isDemoAuth', false);
+      await next();
+    });
+    app.route('/procurement', procurementRoutes);
+    return app;
+  }
+
+  beforeEach(() => {
+    resetProcStore();
+  });
+
+  it('blocks vendor role from internal PRs, duplicate checks, approvals, and bottlenecks', async () => {
+    const app = makeProcApp('vendor', 'usr_vendor', 'org_a');
+    for (const path of [
+      '/procurement/requests',
+      '/procurement/requests/pr_1',
+      '/procurement/requests/check-duplicates?itemName=laptop',
+      '/procurement/approvals/pending',
+      '/procurement/analytics/bottlenecks',
+    ]) {
+      const res = await app.request(path, { method: 'GET' }, procEnv);
+      expect(res.status).toBe(403);
+    }
+    const postRes = await app.request(
+      '/procurement/requests',
+      { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' },
+      procEnv,
+    );
+    expect(postRes.status).toBe(403);
+  });
+
+  it('rejects cross-org departmentId, cross-org specificUserId, and vendor role when creating approval rules', async () => {
+    procStore.departments.push({ id: 'dept_b', orgId: 'org_b', name: 'Other Org Dept', code: 'OB' });
+    procStore.orgMemberships.push({
+      id: 'mem_b',
+      orgId: 'org_b',
+      userId: 'usr_other_org',
+      role: 'manager',
+      status: 'active',
+    });
+
+    const app = makeProcApp('admin', 'usr_admin', 'org_a');
+
+    const vendorRule = await app.request(
+      '/procurement/rules',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          name: 'Bad Vendor Rule',
+          minAmountPaise: 0,
+          approverRole: 'vendor',
+        }),
+      },
+      procEnv,
+    );
+    expect(vendorRule.status).toBe(400);
+
+    const crossDeptRule = await app.request(
+      '/procurement/rules',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          name: 'Cross Org Dept Rule',
+          departmentId: 'dept_b',
+          minAmountPaise: 0,
+          approverRole: 'manager',
+        }),
+      },
+      procEnv,
+    );
+    expect(crossDeptRule.status).toBe(400);
+
+    const crossUserRule = await app.request(
+      '/procurement/rules',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          name: 'Cross Org User Rule',
+          specificUserId: 'usr_other_org',
+          minAmountPaise: 0,
+          approverRole: 'manager',
+        }),
+      },
+      procEnv,
+    );
+    expect(crossUserRule.status).toBe(400);
+  });
+
+  it('blocks revoked/disabled approvers on POST /email-approvals/:token/decide', async () => {
+    const rawToken = 'valid-email-approval-token-123456';
+    procStore.emailApprovalTokens.push({
+      id: 'eat_1',
+      orgId: 'org_a',
+      approvalStepId: 'aps_1',
+      tokenHash: await sha256Hex(rawToken),
+      approverId: 'usr_revoked',
+      expiresAt: new Date(Date.now() + 3600_000).toISOString(),
+      usedAt: null,
+      decision: null,
+    });
+    procStore.approvalSteps.push({
+      id: 'aps_1',
+      orgId: 'org_a',
+      entityType: 'purchase_request',
+      entityId: 'pr_1',
+      stepOrder: 1,
+      approverId: 'usr_revoked',
+      approverRole: 'manager',
+      status: 'pending',
+    });
+    procStore.purchaseRequests.push({
+      id: 'pr_1',
+      orgId: 'org_a',
+      prNumber: 'PR-2026-0001',
+      requesterId: 'usr_emp',
+      departmentId: 'dept_a',
+      estimatedTotalPaise: 100_000,
+      status: 'pending_approval',
+    });
+    procStore.orgMemberships.push({
+      id: 'mem_revoked',
+      orgId: 'org_a',
+      userId: 'usr_revoked',
+      role: 'manager',
+      status: 'disabled',
+    });
+
+    const app = makeProcApp('employee', 'usr_anon', 'org_a');
+    const res = await app.request(
+      `/procurement/email-approvals/${rawToken}/decide`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ decision: 'approved' }),
+      },
+      procEnv,
+    );
+    expect(res.status).toBe(403);
+    expect(procStore.emailApprovalTokens[0]?.usedAt).toBeNull();
   });
 });
