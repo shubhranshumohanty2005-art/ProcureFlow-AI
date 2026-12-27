@@ -136,6 +136,7 @@ export function buildMimeMessage(params: {
   const headers = [
     `Date: ${dateHeader}`,
     `From: ${formatDisplayAddress(params.fromEmail, params.fromName)}`,
+    `Reply-To: <${validateEmailAddress(params.fromEmail, 'reply-to')}>`,
     `To: ${formatDisplayAddress(params.toEmail, params.toName)}`,
     `Subject: ${encodeMimeHeader(params.subject)}`,
     `Message-ID: <${params.messageId}>`,
@@ -194,10 +195,13 @@ class SmtpLineReader {
           throw new Error('SMTP read timed out');
         }
         const readPromise = this.reader.read();
-        const timeoutPromise = new Promise<never>((_, reject) =>
-          setTimeout(() => reject(new Error('SMTP read timed out')), remaining),
-        );
-        const { value, done } = await Promise.race([readPromise, timeoutPromise]);
+        let timerId: ReturnType<typeof setTimeout> | undefined;
+        const timeoutPromise = new Promise<never>((_, reject) => {
+          timerId = setTimeout(() => reject(new Error('SMTP read timed out')), remaining);
+        });
+        const { value, done } = await Promise.race([readPromise, timeoutPromise]).finally(() => {
+          if (timerId !== undefined) clearTimeout(timerId);
+        });
         if (done) {
           if (this.buffer.trim()) {
             const tail = this.buffer.trim();
@@ -232,6 +236,7 @@ export async function sendViaSmtpSocket(
     user: string;
     pass: string;
     senderName: string;
+    ehloDomain?: string;
     message: EmailMessage;
   },
   socketFactory?: SmtpSocketFactory,
@@ -244,6 +249,8 @@ export async function sendViaSmtpSocket(
 
   const safeHost = assertNoHeaderInjection(opts.host.trim(), 'SMTP_HOST');
   const domain = fromEmail.split('@')[1] ?? 'localhost';
+  const rawEhlo = opts.ehloDomain?.trim().replace(/[^a-zA-Z0-9.-]/g, '') || '';
+  const ehloDomain = rawEhlo && rawEhlo.includes('.') ? rawEhlo : domain;
   const messageId = `${crypto.randomUUID()}@${domain}`;
   const plainText = opts.message.text ?? opts.message.html.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
 
@@ -271,7 +278,7 @@ export async function sendViaSmtpSocket(
   try {
     await expectCode([220], 'greeting');
 
-    await writeLine('EHLO procureflow.app');
+    await writeLine(`EHLO ${ehloDomain}`);
     await expectCode([250], 'EHLO');
 
     // AUTH LOGIN avoids embedding user+pass in a single line
@@ -375,6 +382,14 @@ export async function sendEmail(
   const host = env.SMTP_HOST?.trim() || DEFAULT_SMTP_HOST;
   const port = Number.parseInt(env.SMTP_PORT ?? '', 10) || DEFAULT_SMTP_PORT;
   const senderName = env.SMTP_SENDER_NAME?.trim() || 'ProcureFlow AI';
+  let ehloDomain: string | undefined;
+  if (env.APP_URL) {
+    try {
+      ehloDomain = new URL(env.APP_URL).hostname;
+    } catch {
+      ehloDomain = undefined;
+    }
+  }
 
   try {
     const { messageId } = await sendViaSmtpSocket(
@@ -384,6 +399,7 @@ export async function sendEmail(
         user: env.SMTP_USER!.trim(),
         pass: env.SMTP_PASS!.trim(),
         senderName,
+        ehloDomain,
         message,
       },
       opts?.socketFactory,
@@ -392,6 +408,7 @@ export async function sendEmail(
   } catch (err) {
     const rawMsg = err instanceof Error ? err.message : 'SMTP connection failed';
     const safeMsg = redactSecret(rawMsg, env.SMTP_PASS ?? '').slice(0, 260);
+    console.error(`[SMTP Send Failed] host=${host} port=${port}: ${safeMsg}`);
     return {
       sent: false,
       provider: 'gmail_smtp',
@@ -432,6 +449,63 @@ export function buildApprovalEmailHtml(params: {
     </a>
     <p style="color:#64748b;font-size:12px;margin:18px 0 0;">
       For security, opening this link will never auto-approve. You must confirm your decision on the page. Expires in ${params.expiresInHours ?? 48} hours (single-use).
+    </p>
+  </div>`;
+}
+
+export function buildInviteEmailText(params: {
+  orgName: string;
+  role: string;
+  acceptUrl: string;
+  inviteKey: string;
+  inviterName?: string;
+  expiresInDays?: number;
+}): string {
+  const days = params.expiresInDays ?? 7;
+  const invitedBy = params.inviterName ? ` by ${params.inviterName}` : '';
+  return [
+    `You have been invited${invitedBy} to join ${params.orgName} on ProcureFlow AI as ${params.role}.`,
+    '',
+    `Accept invitation link: ${params.acceptUrl}`,
+    `Invite key (paste on onboarding): ${params.inviteKey}`,
+    '',
+    `This invitation expires in ${days} days and can only be used once by this email address.`,
+    'If you were not expecting this invitation, you can safely ignore this email.',
+  ].join('\n');
+}
+
+export function buildInviteEmailHtml(params: {
+  orgName: string;
+  role: string;
+  acceptUrl: string;
+  inviteKey: string;
+  inviterName?: string;
+  expiresInDays?: number;
+}): string {
+  const days = params.expiresInDays ?? 7;
+  const invitedBy = params.inviterName
+    ? ` by <strong>${escapeHtml(params.inviterName)}</strong>`
+    : '';
+  return `
+  <div style="font-family:Inter,system-ui,sans-serif;max-width:520px;margin:0 auto;padding:24px;border:1px solid #e2e8f0;border-radius:12px;">
+    <div style="font-size:12px;font-weight:600;color:#4f46e5;text-transform:uppercase;letter-spacing:0.06em;">Workspace Invitation</div>
+    <h2 style="color:#0f172a;margin:8px 0 10px;">Join ${escapeHtml(params.orgName)} on ProcureFlow AI</h2>
+    <p style="color:#475569;font-size:14px;line-height:1.5;margin:0 0 18px;">
+      You have been invited${invitedBy} to join <strong>${escapeHtml(params.orgName)}</strong> with the <strong>${escapeHtml(params.role)}</strong> role.
+    </p>
+    <a href="${escapeHtml(params.acceptUrl)}" style="display:inline-block;background:#4f46e5;color:#ffffff;text-decoration:none;font-weight:600;padding:12px 20px;border-radius:8px;font-size:14px;">
+      Accept Invitation
+    </a>
+    <div style="margin:20px 0 16px;padding:12px 14px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px;">
+      <div style="font-size:11px;font-weight:600;color:#64748b;text-transform:uppercase;letter-spacing:0.05em;margin-bottom:6px;">Invite Key</div>
+      <div style="font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:13px;color:#0f172a;word-break:break-all;">${escapeHtml(params.inviteKey)}</div>
+    </div>
+    <p style="color:#64748b;font-size:12px;line-height:1.5;margin:0 0 8px;">
+      If the button does not work, open this link in your browser:<br />
+      <a href="${escapeHtml(params.acceptUrl)}" style="color:#4f46e5;word-break:break-all;">${escapeHtml(params.acceptUrl)}</a>
+    </p>
+    <p style="color:#94a3b8;font-size:12px;margin:14px 0 0;">
+      Expires in ${days} days (single-use). If you were not expecting this invitation, you can safely ignore this email.
     </p>
   </div>`;
 }

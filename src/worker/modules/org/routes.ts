@@ -11,7 +11,7 @@ import { isDesignatedAdminEmail } from '../../lib/admin-guard.ts';
 import { generateOpaqueToken, sha256Hex } from '../../lib/crypto.ts';
 import { requireRoles, requireTenant } from '../../middleware/rbac.ts';
 import { logAudit } from '../../services/audit.ts';
-import { sendEmail } from '../../services/email.ts';
+import { buildInviteEmailHtml, buildInviteEmailText, sendEmail } from '../../services/email.ts';
 
 export const orgRoutes = new Hono<AppEnv>();
 
@@ -597,12 +597,25 @@ orgRoutes.post('/invites', requireRoles('admin'), async (c) => {
   });
 
   const acceptUrl = `${c.env.APP_URL}/onboarding?invite=${token}`;
-  const escape = (s: string) =>
-    s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
   const emailResult = await sendEmail(c.env, {
     to: normalizedEmail,
     subject: `You're invited to ${tenant.orgName} on ProcureFlow AI`,
-    html: `<p>You have been invited to join <strong>${escape(tenant.orgName)}</strong> as <strong>${escape(parsed.data.role)}</strong>.</p><p><a href="${escape(acceptUrl)}">Accept Invitation</a></p>`,
+    html: buildInviteEmailHtml({
+      orgName: tenant.orgName,
+      role: parsed.data.role,
+      acceptUrl,
+      inviteKey: token,
+      inviterName: user.name,
+      expiresInDays: 7,
+    }),
+    text: buildInviteEmailText({
+      orgName: tenant.orgName,
+      role: parsed.data.role,
+      acceptUrl,
+      inviteKey: token,
+      inviterName: user.name,
+      expiresInDays: 7,
+    }),
   });
 
   await logAudit(c.env.DB, {
@@ -613,7 +626,9 @@ orgRoutes.post('/invites', requireRoles('admin'), async (c) => {
     entityType: 'invite',
     entityId: id,
     action: AUDIT_ACTIONS.USER_INVITED,
-    summary: `Invited ${normalizedEmail} as ${parsed.data.role}`,
+    summary: emailResult.sent
+      ? `Invited ${normalizedEmail} as ${parsed.data.role} (email sent)`
+      : `Invited ${normalizedEmail} as ${parsed.data.role} (email failed: ${emailResult.error ?? 'unknown error'})`,
   });
 
   return ok(
@@ -624,6 +639,7 @@ orgRoutes.post('/invites', requireRoles('admin'), async (c) => {
       role: parsed.data.role,
       expiresAt,
       acceptUrl,
+      inviteKey: token,
       emailSent: emailResult.sent,
       ...(emailResult.sent
         ? {}
@@ -631,6 +647,98 @@ orgRoutes.post('/invites', requireRoles('admin'), async (c) => {
     },
     201,
   );
+});
+
+// Resend a pending invite: rotates the invite key, extends expiry, and re-sends the email
+orgRoutes.post('/invites/:id/resend', requireRoles('admin'), async (c) => {
+  const tenant = c.get('tenant')!;
+  const user = c.get('user')!;
+  const id = c.req.param('id');
+  const db = getDb(c.env.DB);
+
+  const existing = await db
+    .select({ id: schema.invites.id, email: schema.invites.email, role: schema.invites.role })
+    .from(schema.invites)
+    .where(
+      and(
+        eq(schema.invites.id, id),
+        eq(schema.invites.orgId, tenant.orgId),
+        isNull(schema.invites.acceptedAt),
+      ),
+    )
+    .get();
+  if (!existing) {
+    return fail(c, 'NOT_FOUND', 'Pending invite not found', 404);
+  }
+
+  if (
+    existing.role === 'admin' &&
+    !isDesignatedAdminEmail(c.env, user.email, user.emailVerified)
+  ) {
+    return fail(
+      c,
+      'ADMIN_EMAIL_RESTRICTED',
+      'Only the designated administrator may resend an admin invite.',
+      403,
+    );
+  }
+
+  const token = generateOpaqueToken(24);
+  const tokenHash = await sha256Hex(token);
+  const expiresAt = new Date(Date.now() + 7 * 86400 * 1000).toISOString();
+
+  await db
+    .update(schema.invites)
+    .set({ tokenHash, expiresAt, invitedBy: user.id })
+    .where(and(eq(schema.invites.id, id), eq(schema.invites.orgId, tenant.orgId)));
+
+  const acceptUrl = `${c.env.APP_URL}/onboarding?invite=${token}`;
+  const emailResult = await sendEmail(c.env, {
+    to: existing.email,
+    subject: `Reminder: You're invited to ${tenant.orgName} on ProcureFlow AI`,
+    html: buildInviteEmailHtml({
+      orgName: tenant.orgName,
+      role: existing.role,
+      acceptUrl,
+      inviteKey: token,
+      inviterName: user.name,
+      expiresInDays: 7,
+    }),
+    text: buildInviteEmailText({
+      orgName: tenant.orgName,
+      role: existing.role,
+      acceptUrl,
+      inviteKey: token,
+      inviterName: user.name,
+      expiresInDays: 7,
+    }),
+  });
+
+  await logAudit(c.env.DB, {
+    orgId: tenant.orgId,
+    actorId: user.id,
+    actorName: user.name,
+    actorRole: tenant.role,
+    entityType: 'invite',
+    entityId: id,
+    action: AUDIT_ACTIONS.USER_INVITED,
+    summary: emailResult.sent
+      ? `Resent invite to ${existing.email} as ${existing.role} (email sent)`
+      : `Resent invite to ${existing.email} as ${existing.role} (email failed: ${emailResult.error ?? 'unknown error'})`,
+  });
+
+  return ok(c, {
+    id,
+    email: existing.email,
+    role: existing.role,
+    expiresAt,
+    acceptUrl,
+    inviteKey: token,
+    emailSent: emailResult.sent,
+    ...(emailResult.sent
+      ? {}
+      : { emailWarning: emailResult.error ?? 'Email not sent — share invite link manually.' }),
+  });
 });
 
 // Revoke pending invite (admin only, strictly org-scoped)

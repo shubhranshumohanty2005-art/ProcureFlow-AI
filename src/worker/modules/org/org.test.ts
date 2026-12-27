@@ -386,9 +386,34 @@ describe('org routes — departments CRUD, RBAC, members, invites & audit logs',
       env,
     );
     expect(createRes.status).toBe(201);
-    const inv = ((await createRes.json()) as { data: { id: string; emailSent: boolean; emailWarning?: string } }).data;
+    const inv = ((await createRes.json()) as {
+      data: { id: string; inviteKey: string; acceptUrl: string; emailSent: boolean; emailWarning?: string };
+    }).data;
     expect(inv.emailSent).toBe(false);
     expect(inv.emailWarning).toBeTruthy();
+    expect(inv.inviteKey).toBeTruthy();
+    expect(inv.acceptUrl).toContain(`invite=${inv.inviteKey}`);
+
+    // Resend rotates the invite key and returns honest emailSent/emailWarning
+    const resendRes = await app.request(
+      `/org/invites/${inv.id}/resend`,
+      { method: 'POST', headers: { 'x-user': 'adminA' } },
+      env,
+    );
+    expect(resendRes.status).toBe(200);
+    const resent = ((await resendRes.json()) as {
+      data: { id: string; inviteKey: string; emailSent: boolean; emailWarning?: string };
+    }).data;
+    expect(resent.id).toBe(inv.id);
+    expect(resent.inviteKey).toBeTruthy();
+    expect(resent.inviteKey).not.toBe(inv.inviteKey);
+    expect(resent.emailSent).toBe(false);
+    expect(resent.emailWarning).toBeTruthy();
+
+    // Cross-org resend blocked
+    expect(
+      (await app.request(`/org/invites/${inv.id}/resend`, { method: 'POST', headers: { 'x-user': 'adminB' } }, env)).status,
+    ).toBe(404);
 
     // Admin A sees it, Admin B does not
     const listA = ((await (await app.request('/org/invites', { headers: { 'x-user': 'adminA' } }, env)).json()) as { data: Array<{ id: string; tokenHash?: string }> }).data;
@@ -510,7 +535,17 @@ describe('org routes — departments CRUD, RBAC, members, invites & audit logs',
       'ADMIN_EMAIL_RESTRICTED',
     );
 
-    // 4) Co-admin CANNOT revoke an admin invite
+    // 4) Co-admin CANNOT resend or revoke an admin invite
+    const coResendRes = await app.request(
+      `/org/invites/${ownerInvBody.data.id}/resend`,
+      {
+        method: 'POST',
+        headers: { 'x-user': 'coAdminA' },
+      },
+      env,
+    );
+    expect(coResendRes.status).toBe(403);
+
     const coRevokeRes = await app.request(
       `/org/invites/${ownerInvBody.data.id}`,
       {

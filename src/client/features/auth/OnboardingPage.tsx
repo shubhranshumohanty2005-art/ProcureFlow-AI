@@ -38,7 +38,17 @@ export function OnboardingPage() {
     e.preventDefault();
     setBusy(true);
     try {
-      await api.post('/auth/onboarding/invite/accept', { token: inviteToken.trim() });
+      let token = inviteToken.trim();
+      if (token.includes('invite=')) {
+        try {
+          const parsed = new URL(token).searchParams.get('invite');
+          if (parsed) token = parsed.trim();
+        } catch {
+          const m = token.match(/[?&]invite=([^&\s]+)/);
+          if (m?.[1]) token = decodeURIComponent(m[1]).trim();
+        }
+      }
+      await api.post('/auth/onboarding/invite/accept', { token });
       await refreshUser();
       toast.success('Joined organization');
       navigate('/dashboard');

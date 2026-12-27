@@ -61,6 +61,7 @@ interface InviteCreateResponse {
   role: Role;
   expiresAt: string;
   acceptUrl: string;
+  inviteKey?: string;
   emailSent: boolean;
   emailWarning?: string;
 }
@@ -211,6 +212,22 @@ export function SettingsPage() {
     },
     onError: (err) => {
       toast.error(err instanceof Error ? err.message : 'Failed to revoke invite');
+    },
+  });
+
+  const resendInviteMut = useMutation({
+    mutationFn: (id: string) => api.post<InviteCreateResponse>(`/org/invites/${id}/resend`, {}),
+    onSuccess: (res) => {
+      if (res.emailSent) {
+        toast.success(`Invitation re-emailed to ${res.email}`);
+      } else {
+        toast.warning(res.emailWarning ?? 'Email was not sent — copy the invite link or key below.');
+      }
+      setLastInvite(res);
+      void qc.invalidateQueries({ queryKey: ['org-invites'] });
+    },
+    onError: (err) => {
+      toast.error(err instanceof Error ? err.message : 'Failed to resend invite');
     },
   });
 
@@ -562,29 +579,64 @@ export function SettingsPage() {
                     </>
                   )}
                 </div>
+                {lastInvite.emailSent && (
+                  <p className="text-[11px] text-emerald-700/90 dark:text-emerald-300/90">
+                    If it does not appear in Inbox within a minute, ask them to check Spam or Promotions.
+                  </p>
+                )}
                 {lastInvite.emailWarning && (
                   <p className="text-[11px] text-amber-800/90 dark:text-amber-300/90">
                     {lastInvite.emailWarning}
                   </p>
                 )}
-                <div className="flex items-center gap-1.5">
-                  <input
-                    readOnly
-                    value={lastInvite.acceptUrl}
-                    className="flex-1 bg-transparent font-mono text-[11px] truncate"
-                  />
-                  <Button
-                    size="icon-sm"
-                    variant="ghost"
-                    aria-label="Copy invite link"
-                    onClick={() => {
-                      void navigator.clipboard.writeText(lastInvite.acceptUrl);
-                      toast.success('Copied invite link');
-                    }}
-                  >
-                    <Copy className="h-3.5 w-3.5" />
-                  </Button>
+                <div className="space-y-1">
+                  <div className="text-[10px] font-medium uppercase tracking-wide text-muted">
+                    Invite Link
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    <input
+                      readOnly
+                      value={lastInvite.acceptUrl}
+                      className="flex-1 bg-transparent font-mono text-[11px] truncate"
+                    />
+                    <Button
+                      size="icon-sm"
+                      variant="ghost"
+                      aria-label="Copy invite link"
+                      onClick={() => {
+                        void navigator.clipboard.writeText(lastInvite.acceptUrl);
+                        toast.success('Copied invite link');
+                      }}
+                    >
+                      <Copy className="h-3.5 w-3.5" />
+                    </Button>
+                  </div>
                 </div>
+                {lastInvite.inviteKey && (
+                  <div className="space-y-1">
+                    <div className="text-[10px] font-medium uppercase tracking-wide text-muted">
+                      Invite Key
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                      <input
+                        readOnly
+                        value={lastInvite.inviteKey}
+                        className="flex-1 bg-transparent font-mono text-[11px] truncate"
+                      />
+                      <Button
+                        size="icon-sm"
+                        variant="ghost"
+                        aria-label="Copy invite key"
+                        onClick={() => {
+                          void navigator.clipboard.writeText(lastInvite.inviteKey ?? '');
+                          toast.success('Copied invite key');
+                        }}
+                      >
+                        <Copy className="h-3.5 w-3.5" />
+                      </Button>
+                    </div>
+                  </div>
+                )}
               </div>
             )}
           </CardContent>
@@ -644,7 +696,23 @@ export function SettingsPage() {
                               formatDateIN(inv.expiresAt)
                             )}
                           </td>
-                          <td className="px-4 py-2.5 text-right">
+                          <td className="px-4 py-2.5 text-right space-x-1 whitespace-nowrap">
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              disabled={
+                                resendInviteMut.isPending ||
+                                (inv.role === 'admin' && !canManageAdmins)
+                              }
+                              title={
+                                inv.role === 'admin' && !canManageAdmins
+                                  ? 'Only the designated administrator can resend an admin invite'
+                                  : 'Rotate invite key and re-send email'
+                              }
+                              onClick={() => resendInviteMut.mutate(inv.id)}
+                            >
+                              Resend
+                            </Button>
                             <Button
                               variant="ghost"
                               size="sm"

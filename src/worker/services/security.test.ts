@@ -4,6 +4,8 @@ import { authMiddleware, requireAuth } from '../middleware/auth.ts';
 import type { AppEnv } from '../env.ts';
 import {
   assertNoHeaderInjection,
+  buildInviteEmailHtml,
+  buildInviteEmailText,
   dotStuffMime,
   isEmailConfigured,
   sendEmail,
@@ -152,17 +154,45 @@ describe('Gmail SMTP configuration & injection protection', () => {
     expect(res.provider).toBe('gmail_smtp');
     expect(res.messageId).toContain('@gmail.com');
     const transcript = sentChunks.join('');
-    expect(transcript).toContain('EHLO procureflow.app\r\n');
+    expect(transcript).toContain('EHLO procureflow-ai.codesentinel-app.workers.dev\r\n');
     expect(transcript).toContain('AUTH LOGIN\r\n');
     expect(transcript).toContain('MAIL FROM:<sender@gmail.com>\r\n');
     expect(transcript).toContain('RCPT TO:<recipient@company.in>\r\n');
     expect(transcript).toContain('From: "ProcureFlow AI" <sender@gmail.com>\r\n');
+    expect(transcript).toContain('Reply-To: <sender@gmail.com>\r\n');
     expect(transcript).not.toContain('supersecretpass1');
     expect(logSpy).not.toHaveBeenCalled();
     logSpy.mockRestore();
   });
 
+  it('builds invite HTML and plain-text emails containing both link and invite key with escaping', () => {
+    const html = buildInviteEmailHtml({
+      orgName: 'Acme <Ltd>',
+      role: 'admin',
+      acceptUrl: 'https://procureflow.test/onboarding?invite=tok_abc123',
+      inviteKey: 'tok_abc123',
+      inviterName: 'Shubhranshu',
+      expiresInDays: 7,
+    });
+    expect(html).toContain('Acme &lt;Ltd&gt;');
+    expect(html).toContain('tok_abc123');
+    expect(html).toContain('https://procureflow.test/onboarding?invite=tok_abc123');
+    expect(html).toContain('Shubhranshu');
+
+    const text = buildInviteEmailText({
+      orgName: 'Acme Ltd',
+      role: 'admin',
+      acceptUrl: 'https://procureflow.test/onboarding?invite=tok_abc123',
+      inviteKey: 'tok_abc123',
+      inviterName: 'Shubhranshu',
+      expiresInDays: 7,
+    });
+    expect(text).toContain('https://procureflow.test/onboarding?invite=tok_abc123');
+    expect(text).toContain('tok_abc123');
+  });
+
   it('redacts SMTP_PASS from returned server error messages', async () => {
+    const errSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
     const secret = 'myverysecretapp1';
     const { socket } = createMockSmtpSocket([
       '220 smtp.gmail.com ESMTP ready',
@@ -183,6 +213,9 @@ describe('Gmail SMTP configuration & injection protection', () => {
     expect(res.error).toContain('535');
     expect(res.error).not.toContain(secret);
     expect(res.error).toContain('[REDACTED]');
+    expect(errSpy).toHaveBeenCalledOnce();
+    expect(String(errSpy.mock.calls[0]?.[0] ?? '')).not.toContain(secret);
+    errSpy.mockRestore();
   });
 
   it('never logs Telegram bodies or returns sent=true in production without token', async () => {
