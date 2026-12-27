@@ -142,14 +142,28 @@ export function ReceiptsPage() {
       if (!current) return prev;
       const next = { ...current, ...patch };
       if (patch.receivedQty !== undefined) {
-        next.acceptedQty = Math.max(0, patch.receivedQty - next.rejectedQty);
+        const clampedReceived = Math.max(0, patch.receivedQty);
+        next.receivedQty = clampedReceived;
+        next.rejectedQty = Math.min(next.rejectedQty, clampedReceived);
+        next.acceptedQty = Math.max(0, clampedReceived - next.rejectedQty);
       } else if (patch.acceptedQty !== undefined) {
-        next.rejectedQty = Math.max(0, next.receivedQty - patch.acceptedQty);
+        const clampedAccepted = Math.min(next.receivedQty, Math.max(0, patch.acceptedQty));
+        next.acceptedQty = clampedAccepted;
+        next.rejectedQty = Math.max(0, next.receivedQty - clampedAccepted);
       } else if (patch.rejectedQty !== undefined) {
-        next.acceptedQty = Math.max(0, next.receivedQty - patch.rejectedQty);
+        const clampedRejected = Math.min(next.receivedQty, Math.max(0, patch.rejectedQty));
+        next.rejectedQty = clampedRejected;
+        next.acceptedQty = Math.max(0, next.receivedQty - clampedRejected);
       }
       return { ...prev, [poItemId]: next };
     });
+  };
+
+  const resetModal = () => {
+    setSelectedPoId('');
+    setDeliveryNoteNumber('');
+    setNotes('');
+    setLineDrafts({});
   };
 
   const createGrnMutation = useMutation({
@@ -173,13 +187,12 @@ export function ReceiptsPage() {
     onSuccess: () => {
       toast.success('Goods receipt confirmed & inventory updated');
       setModalOpen(false);
-      setSelectedPoId('');
-      setDeliveryNoteNumber('');
-      setNotes('');
-      setLineDrafts({});
+      resetModal();
       void qc.invalidateQueries({ queryKey: ['operations', 'receipts'] });
       void qc.invalidateQueries({ queryKey: ['operations', 'eligible-pos'] });
       void qc.invalidateQueries({ queryKey: ['operations', 'inventory'] });
+      void qc.invalidateQueries({ queryKey: ['operations', 'invoices'] });
+      void qc.invalidateQueries({ queryKey: ['operations', 'invoice-detail'] });
     },
     onError: (err) => {
       toast.error(err instanceof ApiClientError ? err.message : 'Failed to confirm delivery');
@@ -410,7 +423,10 @@ export function ReceiptsPage() {
               </div>
               <button
                 type="button"
-                onClick={() => setModalOpen(false)}
+                onClick={() => {
+                  setModalOpen(false);
+                  resetModal();
+                }}
                 className="rounded-lg p-1.5 text-muted hover:bg-surface-muted hover:text-foreground cursor-pointer"
               >
                 <X className="h-4 w-4" />
@@ -426,13 +442,20 @@ export function ReceiptsPage() {
                     onChange={(e) => handleSelectPo(e.target.value)}
                     className="flex h-9 w-full rounded-lg border border-border bg-surface px-3 text-sm text-foreground focus:border-[#4F46E5] focus:outline-none"
                   >
-                    <option value="">Select PO...</option>
+                    <option value="">
+                      {eligiblePosQuery.isLoading ? 'Loading POs...' : 'Select PO...'}
+                    </option>
                     {(eligiblePosQuery.data ?? []).map((po) => (
                       <option key={po.id} value={po.id}>
                         {po.poNumber} — {po.vendorName} ({formatINR(po.totalPaise, { decimals: false })})
                       </option>
                     ))}
                   </select>
+                  {!eligiblePosQuery.isLoading && (eligiblePosQuery.data ?? []).length === 0 && (
+                    <p className="text-[11px] text-muted">
+                      No issued, acknowledged, or partially received purchase orders are ready for receipt.
+                    </p>
+                  )}
                 </div>
                 <div className="space-y-1.5">
                   <Label>Received Date *</Label>
@@ -447,7 +470,7 @@ export function ReceiptsPage() {
               <div className="space-y-1.5">
                 <Label>Delivery Note / Challan #</Label>
                 <Input
-                  placeholder="e.g. DN-BL-2026-091"
+                  placeholder="Enter delivery note or challan number"
                   value={deliveryNoteNumber}
                   onChange={(e) => setDeliveryNoteNumber(e.target.value)}
                 />
@@ -559,7 +582,13 @@ export function ReceiptsPage() {
               </div>
 
               <div className="flex items-center justify-end gap-2 pt-2 border-t border-border">
-                <Button variant="outline" onClick={() => setModalOpen(false)}>
+                <Button
+                  variant="outline"
+                  onClick={() => {
+                    setModalOpen(false);
+                    resetModal();
+                  }}
+                >
                   Cancel
                 </Button>
                 <Button

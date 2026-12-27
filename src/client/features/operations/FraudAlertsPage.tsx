@@ -82,6 +82,7 @@ export function FraudAlertsPage() {
       setSelected(null);
       void qc.invalidateQueries({ queryKey: ['operations', 'fraud-alerts'] });
       void qc.invalidateQueries({ queryKey: ['operations', 'invoices'] });
+      void qc.invalidateQueries({ queryKey: ['operations', 'invoice-detail'] });
     },
     onError: (err) => {
       toast.error(err instanceof ApiClientError ? err.message : 'Failed to update alert');
@@ -238,7 +239,14 @@ export function FraudAlertsPage() {
                       {formatRelativeTime(alert.createdAt)}
                     </td>
                     <td className="px-4 py-3 text-right">
-                      <Button size="sm" variant="outline" onClick={() => setSelected(alert)}>
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        onClick={() => {
+                          setNote('');
+                          setSelected(alert);
+                        }}
+                      >
                         <Eye className="h-3.5 w-3.5" />
                         Inspect
                       </Button>
@@ -264,11 +272,15 @@ export function FraudAlertsPage() {
                 <h2 className="mt-2 text-lg font-semibold text-foreground">{selected.title}</h2>
                 <p className="text-xs text-muted mt-0.5">
                   {selected.entityType.replace(/_/g, ' ')} · {selected.entityLabel} · {formatDateIN(selected.createdAt)}
+                  {selected.resolvedAt ? ` · Resolved ${formatDateIN(selected.resolvedAt)}` : ''}
                 </p>
               </div>
               <button
                 type="button"
-                onClick={() => setSelected(null)}
+                onClick={() => {
+                  setNote('');
+                  setSelected(null);
+                }}
                 className="rounded-lg p-1.5 text-muted hover:bg-surface-muted cursor-pointer"
               >
                 <X className="h-4 w-4" />

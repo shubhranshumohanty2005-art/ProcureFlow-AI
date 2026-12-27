@@ -23,7 +23,7 @@ import { maskAccountNumber } from '../../lib/crypto.ts';
 import { requireRoles, requireTenant } from '../../middleware/rbac.ts';
 import { createNotification, logAudit } from '../../services/audit.ts';
 import { runStructuredAi, wrapUntrustedData } from '../../services/ai.ts';
-import { getStorage } from '../../services/storage.ts';
+import { getStorage, StorageError, validateUpload } from '../../services/storage.ts';
 import { invalidateOrgCache } from '../../services/redis-cache.ts';
 import {
   computeDueDates,
@@ -187,7 +187,10 @@ async function computeHistoricalAvgPrices(
 // 1. GOODS RECEIPTS (GRN)
 // ============================================================
 
-operationsRoutes.get('/receipts/eligible-pos', async (c) => {
+operationsRoutes.get(
+  '/receipts/eligible-pos',
+  requireRoles('admin', 'finance', 'manager', 'warehouse'),
+  async (c) => {
   const tenant = c.get('tenant')!;
   const db = getDb(c.env.DB);
 
@@ -244,7 +247,10 @@ operationsRoutes.get('/receipts/eligible-pos', async (c) => {
   );
 });
 
-operationsRoutes.get('/receipts', async (c) => {
+operationsRoutes.get(
+  '/receipts',
+  requireRoles('admin', 'finance', 'manager', 'warehouse'),
+  async (c) => {
   const tenant = c.get('tenant')!;
   const poIdFilter = c.req.query('poId');
   const statusFilter = c.req.query('status');
@@ -557,7 +563,10 @@ operationsRoutes.post('/receipts', requireRoles('warehouse', 'admin'), async (c)
 // 2. INVENTORY REORDER
 // ============================================================
 
-operationsRoutes.get('/inventory', async (c) => {
+operationsRoutes.get(
+  '/inventory',
+  requireRoles('admin', 'finance', 'manager', 'warehouse'),
+  async (c) => {
   const tenant = c.get('tenant')!;
   const lowStockOnly = c.req.query('lowStock') === 'true';
   const db = getDb(c.env.DB);
@@ -656,7 +665,281 @@ operationsRoutes.get('/inventory', async (c) => {
   return ok(c, filtered);
 });
 
-operationsRoutes.post('/inventory/:id/create-reorder-pr', async (c) => {
+const createInventoryItemSchema = z.object({
+  sku: z.string().trim().min(1).max(64),
+  name: z.string().trim().min(2).max(200),
+  category: z.string().trim().min(1).max(80),
+  unit: z.string().trim().min(1).max(32).default('units'),
+  currentStock: z.number().int().nonnegative().default(0),
+  reorderPoint: z.number().int().nonnegative().default(10),
+  reorderQty: z.number().int().positive().default(25),
+  unitCostPaise: z.number().int().nonnegative().default(0),
+  departmentId: z.string().trim().min(1).nullable().optional(),
+  warehouseLocation: z.string().trim().max(120).nullable().optional(),
+  preferredVendorId: z.string().trim().min(1).nullable().optional(),
+});
+
+const updateInventoryItemSchema = z.object({
+  name: z.string().trim().min(2).max(200).optional(),
+  category: z.string().trim().min(1).max(80).optional(),
+  unit: z.string().trim().min(1).max(32).optional(),
+  currentStock: z.number().int().nonnegative().optional(),
+  reorderPoint: z.number().int().nonnegative().optional(),
+  reorderQty: z.number().int().positive().optional(),
+  unitCostPaise: z.number().int().nonnegative().optional(),
+  departmentId: z.string().trim().min(1).nullable().optional(),
+  warehouseLocation: z.string().trim().max(120).nullable().optional(),
+  preferredVendorId: z.string().trim().min(1).nullable().optional(),
+});
+
+operationsRoutes.post(
+  '/inventory',
+  requireRoles('warehouse', 'admin'),
+  async (c) => {
+    const tenant = c.get('tenant')!;
+    const user = c.get('user')!;
+    const body = await c.req.json().catch(() => null);
+    const parsed = createInventoryItemSchema.safeParse(body);
+    if (!parsed.success) {
+      return fail(c, 'VALIDATION_ERROR', 'Invalid inventory item payload', 400, parsed.error.flatten());
+    }
+
+    const db = getDb(c.env.DB);
+    const existing = await db
+      .select({ id: schema.inventoryItems.id })
+      .from(schema.inventoryItems)
+      .where(
+        and(
+          eq(schema.inventoryItems.orgId, tenant.orgId),
+          eq(schema.inventoryItems.sku, parsed.data.sku),
+        ),
+      )
+      .get();
+    if (existing) {
+      return fail(c, 'DUPLICATE_SKU', `SKU "${parsed.data.sku}" already exists in this organization`, 409);
+    }
+
+    if (parsed.data.departmentId) {
+      const dept = await db
+        .select({ id: schema.departments.id })
+        .from(schema.departments)
+        .where(
+          and(
+            eq(schema.departments.id, parsed.data.departmentId),
+            eq(schema.departments.orgId, tenant.orgId),
+          ),
+        )
+        .get();
+      if (!dept) return fail(c, 'NOT_FOUND', 'Department not found', 404);
+    }
+
+    if (parsed.data.preferredVendorId) {
+      const vendor = await db
+        .select({ id: schema.vendors.id })
+        .from(schema.vendors)
+        .where(
+          and(
+            eq(schema.vendors.id, parsed.data.preferredVendorId),
+            eq(schema.vendors.orgId, tenant.orgId),
+          ),
+        )
+        .get();
+      if (!vendor) return fail(c, 'NOT_FOUND', 'Preferred vendor not found', 404);
+    }
+
+    const ts = nowIso();
+    const id = generateId('inv_item');
+    const spareStockFlag = parsed.data.currentStock > parsed.data.reorderPoint * 2;
+
+    await db.insert(schema.inventoryItems).values({
+      id,
+      orgId: tenant.orgId,
+      sku: parsed.data.sku,
+      name: parsed.data.name,
+      category: parsed.data.category,
+      unit: parsed.data.unit,
+      currentStock: parsed.data.currentStock,
+      reorderPoint: parsed.data.reorderPoint,
+      reorderQty: parsed.data.reorderQty,
+      unitCostPaise: parsed.data.unitCostPaise,
+      departmentId: parsed.data.departmentId ?? null,
+      warehouseLocation: parsed.data.warehouseLocation ?? null,
+      preferredVendorId: parsed.data.preferredVendorId ?? null,
+      spareStockFlag,
+      lastRestockedAt: parsed.data.currentStock > 0 ? ts : null,
+      updatedAt: ts,
+    });
+
+    await logAudit(c.env.DB, {
+      orgId: tenant.orgId,
+      actorId: user.id,
+      actorName: user.name,
+      actorRole: tenant.role,
+      entityType: 'inventory_item',
+      entityId: id,
+      action: 'inventory.created',
+      summary: `Added inventory item ${parsed.data.sku} (${parsed.data.name})`,
+    });
+
+    return ok(
+      c,
+      {
+        id,
+        sku: parsed.data.sku,
+        name: parsed.data.name,
+        category: parsed.data.category,
+        unit: parsed.data.unit,
+        currentStock: parsed.data.currentStock,
+        reorderPoint: parsed.data.reorderPoint,
+        reorderQty: parsed.data.reorderQty,
+        unitCostPaise: parsed.data.unitCostPaise,
+        departmentId: parsed.data.departmentId ?? null,
+        warehouseLocation: parsed.data.warehouseLocation ?? null,
+        preferredVendorId: parsed.data.preferredVendorId ?? null,
+        spareStockFlag,
+        updatedAt: ts,
+      },
+      201,
+    );
+  },
+);
+
+operationsRoutes.patch(
+  '/inventory/:id',
+  requireRoles('warehouse', 'admin'),
+  async (c) => {
+    const tenant = c.get('tenant')!;
+    const user = c.get('user')!;
+    const itemId = c.req.param('id');
+    const body = await c.req.json().catch(() => null);
+    const parsed = updateInventoryItemSchema.safeParse(body);
+    if (!parsed.success) {
+      return fail(c, 'VALIDATION_ERROR', 'Invalid inventory update payload', 400, parsed.error.flatten());
+    }
+
+    const db = getDb(c.env.DB);
+    const existing = await db
+      .select()
+      .from(schema.inventoryItems)
+      .where(and(eq(schema.inventoryItems.id, itemId), eq(schema.inventoryItems.orgId, tenant.orgId)))
+      .get();
+    if (!existing) return fail(c, 'NOT_FOUND', 'Inventory item not found', 404);
+
+    if (parsed.data.departmentId) {
+      const dept = await db
+        .select({ id: schema.departments.id })
+        .from(schema.departments)
+        .where(
+          and(
+            eq(schema.departments.id, parsed.data.departmentId),
+            eq(schema.departments.orgId, tenant.orgId),
+          ),
+        )
+        .get();
+      if (!dept) return fail(c, 'NOT_FOUND', 'Department not found', 404);
+    }
+
+    if (parsed.data.preferredVendorId) {
+      const vendor = await db
+        .select({ id: schema.vendors.id })
+        .from(schema.vendors)
+        .where(
+          and(
+            eq(schema.vendors.id, parsed.data.preferredVendorId),
+            eq(schema.vendors.orgId, tenant.orgId),
+          ),
+        )
+        .get();
+      if (!vendor) return fail(c, 'NOT_FOUND', 'Preferred vendor not found', 404);
+    }
+
+    const nextStock = parsed.data.currentStock ?? existing.currentStock;
+    const nextReorderPoint = parsed.data.reorderPoint ?? existing.reorderPoint;
+    const spareStockFlag = nextStock > nextReorderPoint * 2;
+    const ts = nowIso();
+
+    await db
+      .update(schema.inventoryItems)
+      .set({
+        name: parsed.data.name ?? existing.name,
+        category: parsed.data.category ?? existing.category,
+        unit: parsed.data.unit ?? existing.unit,
+        currentStock: nextStock,
+        reorderPoint: nextReorderPoint,
+        reorderQty: parsed.data.reorderQty ?? existing.reorderQty,
+        unitCostPaise: parsed.data.unitCostPaise ?? existing.unitCostPaise,
+        departmentId: parsed.data.departmentId !== undefined ? parsed.data.departmentId : existing.departmentId,
+        warehouseLocation:
+          parsed.data.warehouseLocation !== undefined ? parsed.data.warehouseLocation : existing.warehouseLocation,
+        preferredVendorId:
+          parsed.data.preferredVendorId !== undefined ? parsed.data.preferredVendorId : existing.preferredVendorId,
+        spareStockFlag,
+        lastRestockedAt: nextStock > existing.currentStock ? ts : existing.lastRestockedAt,
+        updatedAt: ts,
+      })
+      .where(and(eq(schema.inventoryItems.id, existing.id), eq(schema.inventoryItems.orgId, tenant.orgId)));
+
+    await logAudit(c.env.DB, {
+      orgId: tenant.orgId,
+      actorId: user.id,
+      actorName: user.name,
+      actorRole: tenant.role,
+      entityType: 'inventory_item',
+      entityId: existing.id,
+      action: 'inventory.updated',
+      summary: `Updated inventory item ${existing.sku} (stock: ${existing.currentStock} -> ${nextStock})`,
+    });
+
+    return ok(c, {
+      id: existing.id,
+      sku: existing.sku,
+      currentStock: nextStock,
+      reorderPoint: nextReorderPoint,
+      spareStockFlag,
+      updatedAt: ts,
+    });
+  },
+);
+
+operationsRoutes.delete(
+  '/inventory/:id',
+  requireRoles('warehouse', 'admin'),
+  async (c) => {
+    const tenant = c.get('tenant')!;
+    const user = c.get('user')!;
+    const itemId = c.req.param('id');
+    const db = getDb(c.env.DB);
+
+    const existing = await db
+      .select()
+      .from(schema.inventoryItems)
+      .where(and(eq(schema.inventoryItems.id, itemId), eq(schema.inventoryItems.orgId, tenant.orgId)))
+      .get();
+    if (!existing) return fail(c, 'NOT_FOUND', 'Inventory item not found', 404);
+
+    await db
+      .delete(schema.inventoryItems)
+      .where(and(eq(schema.inventoryItems.id, existing.id), eq(schema.inventoryItems.orgId, tenant.orgId)));
+
+    await logAudit(c.env.DB, {
+      orgId: tenant.orgId,
+      actorId: user.id,
+      actorName: user.name,
+      actorRole: tenant.role,
+      entityType: 'inventory_item',
+      entityId: existing.id,
+      action: 'inventory.deleted',
+      summary: `Deleted inventory item ${existing.sku} (${existing.name})`,
+    });
+
+    return ok(c, { deleted: true, id: existing.id });
+  },
+);
+
+operationsRoutes.post(
+  '/inventory/:id/create-reorder-pr',
+  requireRoles('admin', 'finance', 'manager', 'warehouse'),
+  async (c) => {
   const tenant = c.get('tenant')!;
   const user = c.get('user')!;
   const itemId = c.req.param('id');
@@ -767,7 +1050,10 @@ operationsRoutes.post('/inventory/:id/create-reorder-pr', async (c) => {
 // 3. INVOICES, AI EXTRACTION & 3-WAY MATCH
 // ============================================================
 
-operationsRoutes.get('/invoices/meta', async (c) => {
+operationsRoutes.get(
+  '/invoices/meta',
+  requireRoles('admin', 'finance', 'manager', 'warehouse'),
+  async (c) => {
   const tenant = c.get('tenant')!;
   const db = getDb(c.env.DB);
 
@@ -813,8 +1099,15 @@ operationsRoutes.get('/invoices/meta', async (c) => {
   });
 });
 
-operationsRoutes.get('/invoices', async (c) => {
+operationsRoutes.get(
+  '/invoices',
+  requireRoles('admin', 'finance', 'manager', 'warehouse', 'vendor'),
+  async (c) => {
   const tenant = c.get('tenant')!;
+  const isVendor = tenant.role === 'vendor';
+  if (isVendor && !tenant.vendorId) {
+    return ok(c, []);
+  }
   const statusFilter = c.req.query('status');
   const matchFilter = c.req.query('matchStatus');
   const flaggedFilter = c.req.query('flagged');
@@ -822,6 +1115,9 @@ operationsRoutes.get('/invoices', async (c) => {
   const db = getDb(c.env.DB);
 
   const conditions = [eq(schema.invoices.orgId, tenant.orgId)];
+  if (isVendor && tenant.vendorId) {
+    conditions.push(eq(schema.invoices.vendorId, tenant.vendorId));
+  }
   if (statusFilter && statusFilter !== 'all') {
     conditions.push(eq(schema.invoices.status, statusFilter));
   }
@@ -868,20 +1164,22 @@ operationsRoutes.get('/invoices', async (c) => {
     .orderBy(desc(schema.invoices.createdAt))
     .all();
 
-  const openAlerts = await db
-    .select({
-      entityId: schema.fraudAlerts.entityId,
-      severity: schema.fraudAlerts.severity,
-    })
-    .from(schema.fraudAlerts)
-    .where(
-      and(
-        eq(schema.fraudAlerts.orgId, tenant.orgId),
-        eq(schema.fraudAlerts.entityType, 'invoice'),
-        inArray(schema.fraudAlerts.status, ['open', 'investigating']),
-      ),
-    )
-    .all();
+  const openAlerts = isVendor
+    ? []
+    : await db
+        .select({
+          entityId: schema.fraudAlerts.entityId,
+          severity: schema.fraudAlerts.severity,
+        })
+        .from(schema.fraudAlerts)
+        .where(
+          and(
+            eq(schema.fraudAlerts.orgId, tenant.orgId),
+            eq(schema.fraudAlerts.entityType, 'invoice'),
+            inArray(schema.fraudAlerts.status, ['open', 'investigating']),
+          ),
+        )
+        .all();
 
   const alertCountMap = new Map<string, number>();
   for (const a of openAlerts) {
@@ -891,8 +1189,9 @@ operationsRoutes.get('/invoices', async (c) => {
   const enriched = rows
     .map((r) => ({
       ...r,
-      fraudFlags: JSON.parse(r.fraudFlagsJson || '[]') as string[],
-      openAlertCount: alertCountMap.get(r.id) ?? 0,
+      fraudScore: isVendor ? 0 : r.fraudScore,
+      fraudFlags: isVendor ? [] : (JSON.parse(r.fraudFlagsJson || '[]') as string[]),
+      openAlertCount: isVendor ? 0 : (alertCountMap.get(r.id) ?? 0),
     }))
     .filter((r) => {
       if (flaggedFilter === 'false') {
@@ -911,8 +1210,12 @@ operationsRoutes.get('/invoices', async (c) => {
   return ok(c, enriched);
 });
 
-operationsRoutes.get('/invoices/:id', async (c) => {
+operationsRoutes.get(
+  '/invoices/:id',
+  requireRoles('admin', 'finance', 'manager', 'warehouse', 'vendor'),
+  async (c) => {
   const tenant = c.get('tenant')!;
+  const isVendor = tenant.role === 'vendor';
   const invoiceId = c.req.param('id');
   const db = getDb(c.env.DB);
 
@@ -925,8 +1228,11 @@ operationsRoutes.get('/invoices/:id', async (c) => {
   if (!invoice) {
     return fail(c, 'NOT_FOUND', 'Invoice not found', 404);
   }
+  if (isVendor && (!tenant.vendorId || invoice.vendorId !== tenant.vendorId)) {
+    return fail(c, 'NOT_FOUND', 'Invoice not found', 404);
+  }
 
-  const [vendor, lineItems, alerts, matchCtx, disputes] = await Promise.all([
+  const [vendor, lineItems, alerts, matchCtx, disputes, extractAudit] = await Promise.all([
     db
       .select()
       .from(schema.vendors)
@@ -937,18 +1243,20 @@ operationsRoutes.get('/invoices/:id', async (c) => {
       .from(schema.invoiceLineItems)
       .where(eq(schema.invoiceLineItems.invoiceId, invoice.id))
       .all(),
-    db
-      .select()
-      .from(schema.fraudAlerts)
-      .where(
-        and(
-          eq(schema.fraudAlerts.orgId, tenant.orgId),
-          eq(schema.fraudAlerts.entityType, 'invoice'),
-          eq(schema.fraudAlerts.entityId, invoice.id),
-        ),
-      )
-      .orderBy(desc(schema.fraudAlerts.createdAt))
-      .all(),
+    isVendor
+      ? Promise.resolve([])
+      : db
+          .select()
+          .from(schema.fraudAlerts)
+          .where(
+            and(
+              eq(schema.fraudAlerts.orgId, tenant.orgId),
+              eq(schema.fraudAlerts.entityType, 'invoice'),
+              eq(schema.fraudAlerts.entityId, invoice.id),
+            ),
+          )
+          .orderBy(desc(schema.fraudAlerts.createdAt))
+          .all(),
     loadPoAndGrnMatchContext(c.env.DB, tenant.orgId, invoice.poId, invoice.grnId),
     db
       .select()
@@ -961,7 +1269,31 @@ operationsRoutes.get('/invoices/:id', async (c) => {
       )
       .orderBy(desc(schema.returnsDisputes.createdAt))
       .all(),
+    db
+      .select({ metadataJson: schema.auditLogs.metadataJson })
+      .from(schema.auditLogs)
+      .where(
+        and(
+          eq(schema.auditLogs.orgId, tenant.orgId),
+          eq(schema.auditLogs.entityType, 'invoice'),
+          eq(schema.auditLogs.entityId, invoice.id),
+          eq(schema.auditLogs.action, AUDIT_ACTIONS.INVOICE_EXTRACTED),
+        ),
+      )
+      .orderBy(desc(schema.auditLogs.createdAt))
+      .get(),
   ]);
+
+  const extractionSource = (() => {
+    if (!extractAudit?.metadataJson) return null;
+    try {
+      const meta = JSON.parse(extractAudit.metadataJson) as { usedAi?: boolean; model?: string };
+      if (typeof meta.usedAi !== 'boolean') return null;
+      return { usedAi: meta.usedAi, model: meta.model ?? 'deterministic-fallback' };
+    } catch {
+      return null;
+    }
+  })();
 
   // Also load direct GRN if invoice has grnId pointing outside poId
   let directGrn: typeof schema.goodsReceipts.$inferSelect | undefined;
@@ -1011,9 +1343,11 @@ operationsRoutes.get('/invoices/:id', async (c) => {
   return ok(c, {
     invoice: {
       ...invoice,
+      fraudScore: isVendor ? 0 : invoice.fraudScore,
       confidence,
-      fraudFlags,
+      fraudFlags: isVendor ? [] : fraudFlags,
     },
+    extractionSource,
     lineItems,
     vendor: vendor
       ? {
@@ -1050,17 +1384,103 @@ operationsRoutes.get('/invoices/:id', async (c) => {
   });
 });
 
-operationsRoutes.post('/invoices/extract', async (c) => {
+operationsRoutes.post(
+  '/invoices/extract',
+  requireRoles('admin', 'finance', 'manager', 'vendor'),
+  async (c) => {
   const tenant = c.get('tenant')!;
   const user = c.get('user')!;
-  const body = await c.req.json().catch(() => null);
-  const parsed = invoiceExtractInputSchema.safeParse(body);
-  if (!parsed.success) {
-    return fail(c, 'VALIDATION_ERROR', 'Invalid invoice extraction input', 400, parsed.error.flatten());
+  const isVendor = tenant.role === 'vendor';
+  if (isVendor && !tenant.vendorId) {
+    return fail(c, 'FORBIDDEN', 'Vendor membership is not linked to a vendor account', 403);
+  }
+
+  const contentType = c.req.header('Content-Type') ?? '';
+  let rawText = '';
+  let fileName: string | undefined;
+  let uploadedBytes: ArrayBuffer | null = null;
+  let uploadedMimeType = 'text/plain';
+  let requestedPoId: string | null | undefined;
+  let requestedVendorId: string | null | undefined;
+
+  if (contentType.includes('multipart/form-data')) {
+    const formData = await c.req.formData().catch(() => null);
+    if (!formData) {
+      return fail(c, 'INVALID_MULTIPART', 'Expected valid multipart/form-data payload', 400);
+    }
+    const rawTextField = formData.get('rawText');
+    const poIdField = formData.get('poId');
+    const vendorIdField = formData.get('vendorId');
+    requestedPoId = poIdField && String(poIdField).trim() ? String(poIdField).trim() : null;
+    requestedVendorId = vendorIdField && String(vendorIdField).trim() ? String(vendorIdField).trim() : null;
+    if (typeof rawTextField === 'string' && rawTextField.trim()) {
+      rawText = rawTextField;
+    }
+
+    const fileEntry = formData.get('file');
+    if (fileEntry && typeof fileEntry !== 'string' && typeof (fileEntry as File).arrayBuffer === 'function') {
+      const file = fileEntry as File;
+      let validated: { safeName: string; normalizedMime: string };
+      try {
+        validated = validateUpload({
+          fileName: file.name || 'invoice.txt',
+          contentType: file.type || 'application/octet-stream',
+          sizeBytes: file.size,
+        });
+      } catch (err) {
+        if (err instanceof StorageError) {
+          return fail(c, err.code, err.message, err.status);
+        }
+        return fail(c, 'INVALID_FILE_TYPE', 'Invalid uploaded invoice file', 400);
+      }
+      fileName = validated.safeName;
+      uploadedMimeType = validated.normalizedMime;
+      uploadedBytes = await file.arrayBuffer();
+
+      if (!rawText.trim()) {
+        if (uploadedMimeType === 'text/plain' || uploadedMimeType === 'text/csv') {
+          rawText = new TextDecoder('utf-8').decode(uploadedBytes);
+        } else {
+          return fail(
+            c,
+            'TEXT_EXTRACTION_UNAVAILABLE',
+            `Uploaded ${uploadedMimeType} file cannot be parsed to text automatically. Please paste the invoice OCR text alongside the file.`,
+            400,
+          );
+        }
+      }
+    }
+
+    const validatedInput = invoiceExtractInputSchema.safeParse({
+      rawText,
+      poId: requestedPoId,
+      vendorId: requestedVendorId,
+      fileName,
+    });
+    if (!validatedInput.success) {
+      return fail(c, 'VALIDATION_ERROR', 'Invalid invoice extraction input', 400, validatedInput.error.flatten());
+    }
+    rawText = validatedInput.data.rawText;
+    requestedPoId = validatedInput.data.poId;
+    requestedVendorId = validatedInput.data.vendorId;
+    fileName = validatedInput.data.fileName;
+  } else {
+    const body = await c.req.json().catch(() => null);
+    const parsed = invoiceExtractInputSchema.safeParse(body);
+    if (!parsed.success) {
+      return fail(c, 'VALIDATION_ERROR', 'Invalid invoice extraction input', 400, parsed.error.flatten());
+    }
+    rawText = parsed.data.rawText;
+    fileName = parsed.data.fileName;
+    requestedPoId = parsed.data.poId;
+    requestedVendorId = parsed.data.vendorId;
+  }
+
+  if (isVendor && requestedVendorId && requestedVendorId !== tenant.vendorId) {
+    return fail(c, 'FORBIDDEN', 'Vendors can only upload invoices for their own vendor account', 403);
   }
 
   const db = getDb(c.env.DB);
-  const { rawText, fileName } = parsed.data;
 
   // Run AI extraction wrapped with prompt-injection guard + deterministic regex fallback
   const aiResult = await runStructuredAi(c.env, {
@@ -1079,7 +1499,7 @@ operationsRoutes.post('/invoices/extract', async (c) => {
   const extracted = aiInvoiceExtractionSchema.parse(aiResult.data);
 
   // Resolve PO
-  let poId = parsed.data.poId ?? null;
+  let poId = requestedPoId ?? null;
   if (!poId) {
     const poHint = extractPoNumberHint(rawText);
     if (poHint) {
@@ -1101,8 +1521,11 @@ operationsRoutes.post('/invoices/extract', async (c) => {
   if (poId && !matchCtx.po) {
     return fail(c, 'NOT_FOUND', 'Selected Purchase Order not found in organization', 404);
   }
+  if (isVendor && matchCtx.po && matchCtx.po.vendorId !== tenant.vendorId) {
+    return fail(c, 'FORBIDDEN', 'Purchase Order does not belong to your vendor account', 403);
+  }
 
-  // Resolve Vendor (explicit -> PO vendor -> GSTIN -> name match)
+  // Resolve Vendor (vendor role locked -> explicit -> PO vendor -> GSTIN -> name match)
   let vendor: typeof schema.vendors.$inferSelect | undefined;
   const allVendors = await db
     .select()
@@ -1110,8 +1533,16 @@ operationsRoutes.post('/invoices/extract', async (c) => {
     .where(eq(schema.vendors.orgId, tenant.orgId))
     .all();
 
-  if (parsed.data.vendorId) {
-    vendor = allVendors.find((v) => v.id === parsed.data.vendorId);
+  if (isVendor) {
+    vendor = allVendors.find((v) => v.id === tenant.vendorId);
+    if (!vendor) {
+      return fail(c, 'VENDOR_NOT_FOUND', 'Linked vendor account not found in organization', 404);
+    }
+  } else if (requestedVendorId) {
+    vendor = allVendors.find((v) => v.id === requestedVendorId);
+    if (!vendor) {
+      return fail(c, 'NOT_FOUND', 'Selected vendor not found in organization', 404);
+    }
   }
   if (!vendor && matchCtx.po) {
     vendor = allVendors.find((v) => v.id === matchCtx.po!.vendorId);
@@ -1146,7 +1577,10 @@ operationsRoutes.post('/invoices/extract', async (c) => {
       .from(schema.departments)
       .where(eq(schema.departments.orgId, tenant.orgId))
       .get();
-    departmentId = dept?.id ?? 'dept_ops';
+    departmentId = dept?.id ?? null;
+  }
+  if (!departmentId) {
+    return fail(c, 'MISSING_DEPARTMENT', 'No department available to assign invoice', 400);
   }
 
   const ts = nowIso();
@@ -1169,14 +1603,24 @@ operationsRoutes.post('/invoices/extract', async (c) => {
     totalPaise,
   });
 
-  // Persist raw document text to storage backend (KV or memory)
+  // Persist uploaded file bytes or raw document text to storage backend (KV or memory)
   const safeName = (fileName ?? `${invoiceNumber}.txt`).replace(/[^a-zA-Z0-9._-]/g, '_');
-  const fileKey = `invoices/${tenant.orgId}/${invId}_${safeName}`;
-  await getStorage(c.env)
-    .put(fileKey, rawText, 'text/plain; charset=utf-8')
-    .catch((err) => {
-      console.warn('[Invoice:storage] Could not persist invoice text:', err instanceof Error ? err.message : 'unknown');
-    });
+  const candidateFileKey = `invoices/${tenant.orgId}/${invId}_${safeName}`;
+  const storage = getStorage(c.env);
+  let persistedFileKey: string | null = null;
+  try {
+    await storage.put(
+      candidateFileKey,
+      uploadedBytes ?? rawText,
+      uploadedBytes ? uploadedMimeType : 'text/plain; charset=utf-8',
+    );
+    persistedFileKey = candidateFileKey;
+  } catch (err) {
+    if (err instanceof StorageError && uploadedBytes) {
+      return fail(c, err.code, err.message, err.status);
+    }
+    console.warn('[Invoice:storage] Could not persist invoice file:', err instanceof Error ? err.message : 'unknown');
+  }
 
   // 3-Way Match
   const matchResult = computeThreeWayMatch({
@@ -1229,7 +1673,10 @@ operationsRoutes.post('/invoices/extract', async (c) => {
   const hasSeriousAlert = fraudResult.alerts.some((a) =>
     ['critical', 'high', 'medium'].includes(a.severity),
   );
-  const overallConfidence = extracted.confidence?.overall ?? 0.7;
+  const overallConfidence =
+    typeof extracted.confidence?.overall === 'number' && Number.isFinite(extracted.confidence.overall)
+      ? extracted.confidence.overall
+      : 0;
 
   let status: InvoiceStatus;
   if (matchResult.matchStatus !== 'exact_match' || hasSeriousAlert) {
@@ -1258,9 +1705,9 @@ operationsRoutes.post('/invoices/extract', async (c) => {
     subtotalPaise,
     taxPaise,
     totalPaise,
-    fileKey,
+    fileKey: persistedFileKey,
     fileName: safeName,
-    fileMimeType: 'text/plain',
+    fileMimeType: uploadedBytes ? uploadedMimeType : 'text/plain',
     ocrText: rawText,
     extractedBankAccount: extracted.bankAccountNumber,
     extractedBankIfsc: extracted.bankIfsc,
@@ -1379,6 +1826,8 @@ operationsRoutes.post('/invoices/extract', async (c) => {
       fraudFlags: fraudResult.flags,
       usedAi: aiResult.usedAi,
       model: aiResult.model,
+      extractionSource: { usedAi: aiResult.usedAi, model: aiResult.model },
+      storageBackend: storage.backend,
       warning: aiResult.warning,
       matchResult,
       fraudAlertsCreated: fraudResult.alerts.length,
@@ -1413,7 +1862,10 @@ const reviewInvoiceSchema = z.object({
   confirmClean: z.boolean().optional(),
 });
 
-operationsRoutes.post('/invoices/:id/review', async (c) => {
+operationsRoutes.post(
+  '/invoices/:id/review',
+  requireRoles('admin', 'finance', 'manager'),
+  async (c) => {
   const tenant = c.get('tenant')!;
   const user = c.get('user')!;
   const invoiceId = c.req.param('id');
@@ -1437,11 +1889,27 @@ operationsRoutes.post('/invoices/:id/review', async (c) => {
   const vendor = await db
     .select()
     .from(schema.vendors)
-    .where(eq(schema.vendors.id, inv.vendorId))
+    .where(and(eq(schema.vendors.id, inv.vendorId), eq(schema.vendors.orgId, tenant.orgId)))
     .get();
 
   const nextPoId = parsed.data.poId !== undefined ? parsed.data.poId : inv.poId;
   const nextGrnId = parsed.data.grnId !== undefined ? parsed.data.grnId : inv.grnId;
+  if (parsed.data.poId) {
+    const poCheck = await db
+      .select({ id: schema.purchaseOrders.id })
+      .from(schema.purchaseOrders)
+      .where(and(eq(schema.purchaseOrders.id, parsed.data.poId), eq(schema.purchaseOrders.orgId, tenant.orgId)))
+      .get();
+    if (!poCheck) return fail(c, 'NOT_FOUND', 'Selected Purchase Order not found', 404);
+  }
+  if (parsed.data.grnId) {
+    const grnCheck = await db
+      .select({ id: schema.goodsReceipts.id })
+      .from(schema.goodsReceipts)
+      .where(and(eq(schema.goodsReceipts.id, parsed.data.grnId), eq(schema.goodsReceipts.orgId, tenant.orgId)))
+      .get();
+    if (!grnCheck) return fail(c, 'NOT_FOUND', 'Selected Goods Receipt not found', 404);
+  }
   const nextInvoiceNumber = parsed.data.invoiceNumber ?? inv.invoiceNumber;
   const nextInvoiceDate =
     normalizeDateString(parsed.data.invoiceDate) ?? inv.invoiceDate;
@@ -1876,7 +2344,10 @@ operationsRoutes.get('/invoices/:id/document', async (c) => {
 // 4. FRAUD ALERTS
 // ============================================================
 
-operationsRoutes.get('/fraud-alerts', async (c) => {
+operationsRoutes.get(
+  '/fraud-alerts',
+  requireRoles('admin', 'finance', 'manager'),
+  async (c) => {
   const tenant = c.get('tenant')!;
   const statusFilter = c.req.query('status');
   const severityFilter = c.req.query('severity');
@@ -1914,14 +2385,14 @@ operationsRoutes.get('/fraud-alerts', async (c) => {
       ? db
           .select({ id: schema.invoices.id, invoiceNumber: schema.invoices.invoiceNumber })
           .from(schema.invoices)
-          .where(inArray(schema.invoices.id, invoiceIds))
+          .where(and(eq(schema.invoices.orgId, tenant.orgId), inArray(schema.invoices.id, invoiceIds)))
           .all()
       : Promise.resolve([]),
     poIds.length
       ? db
           .select({ id: schema.purchaseOrders.id, poNumber: schema.purchaseOrders.poNumber })
           .from(schema.purchaseOrders)
-          .where(inArray(schema.purchaseOrders.id, poIds))
+          .where(and(eq(schema.purchaseOrders.orgId, tenant.orgId), inArray(schema.purchaseOrders.id, poIds)))
           .all()
       : Promise.resolve([]),
   ]);
@@ -2021,12 +2492,22 @@ operationsRoutes.post(
 // 5. RETURNS & DISPUTES
 // ============================================================
 
-operationsRoutes.get('/disputes', async (c) => {
+operationsRoutes.get(
+  '/disputes',
+  requireRoles('admin', 'finance', 'manager', 'warehouse', 'vendor'),
+  async (c) => {
   const tenant = c.get('tenant')!;
+  const isVendor = tenant.role === 'vendor';
+  if (isVendor && !tenant.vendorId) {
+    return ok(c, []);
+  }
   const statusFilter = c.req.query('status');
   const db = getDb(c.env.DB);
 
   const conditions = [eq(schema.returnsDisputes.orgId, tenant.orgId)];
+  if (isVendor && tenant.vendorId) {
+    conditions.push(eq(schema.returnsDisputes.vendorId, tenant.vendorId));
+  }
   if (statusFilter && statusFilter !== 'all') {
     conditions.push(eq(schema.returnsDisputes.status, statusFilter));
   }
@@ -2112,7 +2593,10 @@ operationsRoutes.get('/disputes', async (c) => {
   );
 });
 
-operationsRoutes.post('/disputes', async (c) => {
+operationsRoutes.post(
+  '/disputes',
+  requireRoles('admin', 'finance', 'manager', 'warehouse'),
+  async (c) => {
   const tenant = c.get('tenant')!;
   const user = c.get('user')!;
   const body = await c.req.json().catch(() => null);
@@ -2128,6 +2612,40 @@ operationsRoutes.post('/disputes', async (c) => {
     .where(and(eq(schema.vendors.id, parsed.data.vendorId), eq(schema.vendors.orgId, tenant.orgId)))
     .get();
   if (!vendor) return fail(c, 'NOT_FOUND', 'Vendor not found', 404);
+
+  if (parsed.data.invoiceId) {
+    const inv = await db
+      .select({ id: schema.invoices.id, vendorId: schema.invoices.vendorId })
+      .from(schema.invoices)
+      .where(and(eq(schema.invoices.id, parsed.data.invoiceId), eq(schema.invoices.orgId, tenant.orgId)))
+      .get();
+    if (!inv) return fail(c, 'NOT_FOUND', 'Linked invoice not found', 404);
+    if (inv.vendorId !== vendor.id) {
+      return fail(c, 'VENDOR_MISMATCH', 'Invoice does not belong to selected vendor', 400);
+    }
+  }
+  if (parsed.data.poId) {
+    const po = await db
+      .select({ id: schema.purchaseOrders.id, vendorId: schema.purchaseOrders.vendorId })
+      .from(schema.purchaseOrders)
+      .where(and(eq(schema.purchaseOrders.id, parsed.data.poId), eq(schema.purchaseOrders.orgId, tenant.orgId)))
+      .get();
+    if (!po) return fail(c, 'NOT_FOUND', 'Linked purchase order not found', 404);
+    if (po.vendorId !== vendor.id) {
+      return fail(c, 'VENDOR_MISMATCH', 'Purchase order does not belong to selected vendor', 400);
+    }
+  }
+  if (parsed.data.grnId) {
+    const grn = await db
+      .select({ id: schema.goodsReceipts.id, vendorId: schema.goodsReceipts.vendorId })
+      .from(schema.goodsReceipts)
+      .where(and(eq(schema.goodsReceipts.id, parsed.data.grnId), eq(schema.goodsReceipts.orgId, tenant.orgId)))
+      .get();
+    if (!grn) return fail(c, 'NOT_FOUND', 'Linked goods receipt not found', 404);
+    if (grn.vendorId !== vendor.id) {
+      return fail(c, 'VENDOR_MISMATCH', 'Goods receipt does not belong to selected vendor', 400);
+    }
+  }
 
   const ts = nowIso();
   const id = generateId('dsp');
@@ -2181,7 +2699,10 @@ operationsRoutes.post('/disputes', async (c) => {
   return ok(c, { id, caseNumber, status: 'open', vendorName: vendor.name }, 201);
 });
 
-operationsRoutes.patch('/disputes/:id', async (c) => {
+operationsRoutes.patch(
+  '/disputes/:id',
+  requireRoles('admin', 'finance', 'manager'),
+  async (c) => {
   const tenant = c.get('tenant')!;
   const user = c.get('user')!;
   const caseId = c.req.param('id');
@@ -2277,8 +2798,12 @@ const followUpSchema = z.object({
   nextFollowUpAt: z.string().optional().nullable(),
 });
 
-operationsRoutes.post('/disputes/:id/follow-up', async (c) => {
+operationsRoutes.post(
+  '/disputes/:id/follow-up',
+  requireRoles('admin', 'finance', 'manager', 'warehouse', 'vendor'),
+  async (c) => {
   const tenant = c.get('tenant')!;
+  const isVendor = tenant.role === 'vendor';
   const user = c.get('user')!;
   const caseId = c.req.param('id');
   const body = await c.req.json().catch(() => null);
@@ -2294,6 +2819,9 @@ operationsRoutes.post('/disputes/:id/follow-up', async (c) => {
     .where(and(eq(schema.returnsDisputes.id, caseId), eq(schema.returnsDisputes.orgId, tenant.orgId)))
     .get();
   if (!existing) return fail(c, 'NOT_FOUND', 'Dispute case not found', 404);
+  if (isVendor && (!tenant.vendorId || existing.vendorId !== tenant.vendorId)) {
+    return fail(c, 'NOT_FOUND', 'Dispute case not found', 404);
+  }
 
   const ts = nowIso();
   const followUpId = generateId('dfu');

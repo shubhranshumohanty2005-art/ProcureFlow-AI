@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import {
@@ -12,6 +12,9 @@ import {
   X,
 } from 'lucide-react';
 import { api, ApiClientError } from '@/lib/api';
+import { useAuth } from '@/app/AuthProvider';
+import { DISPUTE_TRANSITIONS, canTransition } from '@shared/state-machines.ts';
+import type { DisputeStatus } from '@shared/constants.ts';
 import { formatINR } from '@shared/money.ts';
 import { formatDateIN, formatRelativeTime } from '@/lib/utils';
 import { Badge } from '@/components/ui/badge';
@@ -61,7 +64,12 @@ interface VendorOption {
 }
 
 export function DisputesPage() {
+  const { user } = useAuth();
   const qc = useQueryClient();
+  const role = user?.activeOrg?.role ?? 'employee';
+  const canCreate = ['admin', 'finance', 'manager', 'warehouse'].includes(role);
+  const canResolve = ['admin', 'finance', 'manager'].includes(role);
+  const canFollowUp = ['admin', 'finance', 'manager', 'warehouse', 'vendor'].includes(role);
   const [statusFilter, setStatusFilter] = useState('all');
   const [selectedId, setSelectedId] = useState<string | null>(null);
 
@@ -82,6 +90,14 @@ export function DisputesPage() {
   const [creditNoteNum, setCreditNoteNum] = useState('');
   const [creditRupees, setCreditRupees] = useState('');
   const [resolutionNotes, setResolutionNotes] = useState('');
+
+  useEffect(() => {
+    setFuNote('');
+    setFuNextDate('');
+    setCreditNoteNum('');
+    setCreditRupees('');
+    setResolutionNotes('');
+  }, [selectedId]);
 
   const disputesQuery = useQuery({
     queryKey: ['operations', 'disputes'],
@@ -130,6 +146,7 @@ export function DisputesPage() {
       setNewReason('');
       setNewFollowUpDate('');
       void qc.invalidateQueries({ queryKey: ['operations', 'disputes'] });
+      void qc.invalidateQueries({ queryKey: ['operations', 'invoice-detail'] });
     },
     onError: (err) => {
       toast.error(err instanceof ApiClientError ? err.message : 'Failed to create dispute');
@@ -148,6 +165,7 @@ export function DisputesPage() {
       setFuNote('');
       setFuNextDate('');
       void qc.invalidateQueries({ queryKey: ['operations', 'disputes'] });
+      void qc.invalidateQueries({ queryKey: ['operations', 'invoice-detail'] });
     },
     onError: (err) => {
       toast.error(err instanceof ApiClientError ? err.message : 'Failed to add follow-up');
@@ -163,6 +181,7 @@ export function DisputesPage() {
       setCreditRupees('');
       setResolutionNotes('');
       void qc.invalidateQueries({ queryKey: ['operations', 'disputes'] });
+      void qc.invalidateQueries({ queryKey: ['operations', 'invoice-detail'] });
     },
     onError: (err) => {
       toast.error(err instanceof ApiClientError ? err.message : 'Failed to update case');
@@ -185,10 +204,14 @@ export function DisputesPage() {
         title="Returns & Disputes"
         description="Track damaged goods, shortages, and overcharges with vendor follow-up timelines until credit note is issued."
         actions={
-          <Button onClick={() => setCreateOpen(true)}>
-            <Plus className="h-4 w-4" />
-            New Dispute Case
-          </Button>
+          canCreate ? (
+            <Button onClick={() => setCreateOpen(true)}>
+              <Plus className="h-4 w-4" />
+              New Dispute Case
+            </Button>
+          ) : (
+            <Badge variant="outline">Read-only ({role})</Badge>
+          )
         }
       />
 
@@ -374,111 +397,160 @@ export function DisputesPage() {
               </div>
 
               {/* Add Follow-up Form */}
-              <div className="space-y-2.5 border-t border-border pt-4">
-                <h3 className="text-xs font-semibold uppercase tracking-wider text-muted flex items-center gap-1.5">
-                  <MessageSquarePlus className="h-3.5 w-3.5" />
-                  Add Follow-Up
-                </h3>
-                <div className="grid grid-cols-2 gap-2">
-                  <select
-                    value={fuChannel}
-                    onChange={(e) => setFuChannel(e.target.value as typeof fuChannel)}
-                    className="h-8 rounded-lg border border-border bg-surface px-2.5 text-xs"
-                  >
-                    <option value="email">Email</option>
-                    <option value="internal">Internal Note</option>
-                    <option value="telegram">Telegram</option>
-                  </select>
-                  <Input
-                    type="date"
-                    value={fuNextDate}
-                    onChange={(e) => setFuNextDate(e.target.value)}
-                    className="h-8 text-xs"
-                    title="Next follow-up date"
-                  />
-                </div>
-                <Textarea
-                  rows={2}
-                  placeholder="Log vendor reply or reminder sent..."
-                  value={fuNote}
-                  onChange={(e) => setFuNote(e.target.value)}
-                />
-                <Button
-                  size="sm"
-                  variant="outline"
-                  disabled={fuNote.trim().length < 2 || followUpMutation.isPending}
-                  onClick={() => followUpMutation.mutate()}
-                >
-                  Log Follow-Up
-                </Button>
-              </div>
-
-              {/* Record Credit Note */}
-              {selected.status !== 'closed' && (
+              {canFollowUp && (
                 <div className="space-y-2.5 border-t border-border pt-4">
                   <h3 className="text-xs font-semibold uppercase tracking-wider text-muted flex items-center gap-1.5">
-                    <ReceiptText className="h-3.5 w-3.5" />
-                    Record Credit Note
+                    <MessageSquarePlus className="h-3.5 w-3.5" />
+                    Add Follow-Up
                   </h3>
                   <div className="grid grid-cols-2 gap-2">
+                    <select
+                      value={fuChannel}
+                      onChange={(e) => setFuChannel(e.target.value as typeof fuChannel)}
+                      className="h-8 rounded-lg border border-border bg-surface px-2.5 text-xs"
+                    >
+                      <option value="email">Email</option>
+                      <option value="internal">Internal Note</option>
+                      <option value="telegram">Telegram</option>
+                    </select>
                     <Input
-                      placeholder="Credit Note # (e.g. CN-2026-81)"
-                      value={creditNoteNum}
-                      onChange={(e) => setCreditNoteNum(e.target.value)}
+                      type="date"
+                      value={fuNextDate}
+                      onChange={(e) => setFuNextDate(e.target.value)}
                       className="h-8 text-xs"
-                    />
-                    <Input
-                      type="number"
-                      placeholder="Amount (₹)"
-                      value={creditRupees}
-                      onChange={(e) => setCreditRupees(e.target.value)}
-                      className="h-8 text-xs"
+                      title="Next follow-up date"
                     />
                   </div>
-                  <Input
-                    placeholder="Resolution notes..."
-                    value={resolutionNotes}
-                    onChange={(e) => setResolutionNotes(e.target.value)}
-                    className="h-8 text-xs"
+                  <Textarea
+                    rows={2}
+                    placeholder="Log vendor reply or reminder sent..."
+                    value={fuNote}
+                    onChange={(e) => setFuNote(e.target.value)}
                   />
-                  <div className="flex flex-wrap gap-2">
-                    {selected.status === 'open' && (
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        onClick={() => updateMutation.mutate({ status: 'vendor_notified' })}
-                      >
-                        Mark Vendor Notified
-                      </Button>
-                    )}
-                    <Button
-                      size="sm"
-                      variant="success"
-                      disabled={!creditNoteNum.trim() || updateMutation.isPending}
-                      onClick={() =>
-                        updateMutation.mutate({
-                          status: 'credit_issued',
-                          creditNoteNumber: creditNoteNum.trim(),
-                          creditIssuedPaise: creditRupees
-                            ? Math.round(Number(creditRupees) * 100)
-                            : selected.amountPaise,
-                          resolutionNotes: resolutionNotes.trim() || undefined,
-                        })
-                      }
-                    >
-                      <CheckCircle2 className="h-3.5 w-3.5" />
-                      Issue Credit Note
-                    </Button>
-                    <Button
-                      size="sm"
-                      variant="secondary"
-                      onClick={() => updateMutation.mutate({ status: 'closed', resolutionNotes: resolutionNotes.trim() || undefined })}
-                    >
-                      Close Case
-                    </Button>
-                  </div>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    disabled={fuNote.trim().length < 2 || followUpMutation.isPending}
+                    onClick={() => followUpMutation.mutate()}
+                  >
+                    Log Follow-Up
+                  </Button>
                 </div>
               )}
+
+              {/* Record Credit Note & Status Transitions */}
+              {canResolve && selected.status !== 'closed' && (() => {
+                const currentStatus = selected.status as DisputeStatus;
+                const canIssueCredit = canTransition(DISPUTE_TRANSITIONS, currentStatus, 'credit_issued');
+                return (
+                  <div className="space-y-2.5 border-t border-border pt-4">
+                    <h3 className="text-xs font-semibold uppercase tracking-wider text-muted flex items-center gap-1.5">
+                      <ReceiptText className="h-3.5 w-3.5" />
+                      Status & Credit Note
+                    </h3>
+                    {canIssueCredit && (
+                      <div className="grid grid-cols-2 gap-2">
+                        <Input
+                          placeholder="Enter credit note number"
+                          value={creditNoteNum}
+                          onChange={(e) => setCreditNoteNum(e.target.value)}
+                          className="h-8 text-xs"
+                        />
+                        <Input
+                          type="number"
+                          placeholder="Amount (₹)"
+                          value={creditRupees}
+                          onChange={(e) => setCreditRupees(e.target.value)}
+                          className="h-8 text-xs"
+                        />
+                      </div>
+                    )}
+                    <Input
+                      placeholder="Resolution notes..."
+                      value={resolutionNotes}
+                      onChange={(e) => setResolutionNotes(e.target.value)}
+                      className="h-8 text-xs"
+                    />
+                    <div className="flex flex-wrap gap-2">
+                      {canTransition(DISPUTE_TRANSITIONS, currentStatus, 'vendor_notified') && (
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          disabled={updateMutation.isPending}
+                          onClick={() => updateMutation.mutate({ status: 'vendor_notified' })}
+                        >
+                          Mark Vendor Notified
+                        </Button>
+                      )}
+                      {canTransition(DISPUTE_TRANSITIONS, currentStatus, 'in_review') && (
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          disabled={updateMutation.isPending}
+                          onClick={() => updateMutation.mutate({ status: 'in_review' })}
+                        >
+                          Move to In Review
+                        </Button>
+                      )}
+                      {canTransition(DISPUTE_TRANSITIONS, currentStatus, 'awaiting_credit') && (
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          disabled={updateMutation.isPending}
+                          onClick={() => updateMutation.mutate({ status: 'awaiting_credit' })}
+                        >
+                          Awaiting Credit
+                        </Button>
+                      )}
+                      {canTransition(DISPUTE_TRANSITIONS, currentStatus, 'escalated') && (
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          disabled={updateMutation.isPending}
+                          onClick={() => updateMutation.mutate({ status: 'escalated' })}
+                        >
+                          Escalate
+                        </Button>
+                      )}
+                      {canIssueCredit && (
+                        <Button
+                          size="sm"
+                          variant="success"
+                          disabled={!creditNoteNum.trim() || updateMutation.isPending}
+                          onClick={() =>
+                            updateMutation.mutate({
+                              status: 'credit_issued',
+                              creditNoteNumber: creditNoteNum.trim(),
+                              creditIssuedPaise: creditRupees
+                                ? Math.round(Number(creditRupees) * 100)
+                                : selected.amountPaise,
+                              resolutionNotes: resolutionNotes.trim() || undefined,
+                            })
+                          }
+                        >
+                          <CheckCircle2 className="h-3.5 w-3.5" />
+                          Issue Credit Note
+                        </Button>
+                      )}
+                      {canTransition(DISPUTE_TRANSITIONS, currentStatus, 'closed') && (
+                        <Button
+                          size="sm"
+                          variant="secondary"
+                          disabled={updateMutation.isPending}
+                          onClick={() =>
+                            updateMutation.mutate({
+                              status: 'closed',
+                              resolutionNotes: resolutionNotes.trim() || undefined,
+                            })
+                          }
+                        >
+                          Close Case
+                        </Button>
+                      )}
+                    </div>
+                  </div>
+                );
+              })()}
             </div>
           </div>
         </div>
