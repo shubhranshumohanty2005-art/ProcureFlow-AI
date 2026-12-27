@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useState } from 'react';
 import { Link, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { Command } from 'cmdk';
@@ -25,6 +25,12 @@ import { cn } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { FlowFieldBackdrop } from '@/components/layout/FlowFieldBackdrop';
+
+const LazyGlassDockSidebar = lazy(() =>
+  import('@/components/layout/GlassDockSidebar').then((m) => ({
+    default: m.GlassDockSidebar,
+  })),
+);
 
 export function AppLayout() {
   const { user, logout, switchOrg } = useAuth();
@@ -182,9 +188,26 @@ export function AppLayout() {
     <div className="relative flex h-screen w-full overflow-hidden bg-background dark:bg-transparent">
       {theme === 'dark' && <FlowFieldBackdrop />}
 
-      {/* Desktop sidebar */}
-      <aside className={cn('relative z-10 hidden lg:block shrink-0 transition-all duration-200', collapsed ? 'w-16' : 'w-60')}>
-        {sidebarContent}
+      {/* Desktop sidebar: ThreeUI Liquid Glass dock in dark mode, classic sidebar in light mode */}
+      <aside
+        className={cn(
+          'relative z-10 hidden lg:block shrink-0 transition-all duration-200',
+          collapsed ? 'w-16' : theme === 'dark' ? 'w-64' : 'w-60',
+        )}
+      >
+        {theme === 'dark' ? (
+          <Suspense fallback={<div className="h-full w-full border-r border-white/[0.08] bg-[#0d1117]" />}>
+            <LazyGlassDockSidebar
+              user={user}
+              groups={groups}
+              collapsed={collapsed}
+              onToggleCollapse={() => setCollapsed((v) => !v)}
+              onLogout={() => void logout().then(() => navigate('/login'))}
+            />
+          </Suspense>
+        ) : (
+          sidebarContent
+        )}
       </aside>
 
       {/* Mobile drawer */}
