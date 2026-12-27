@@ -18,6 +18,7 @@ import { logAudit } from '../../services/audit.ts';
 import { invalidateOrgCache, withCache } from '../../services/redis-cache.ts';
 import {
   buildCashFlowCalendar,
+  buildMonthlySpendSeries,
   calculateWhatIfScenario,
   classifySpendChatIntentDeterministic,
   computeCarbonEstimate,
@@ -32,7 +33,12 @@ import {
 
 export const financeRoutes = new Hono<AppEnv>();
 
+const INTERNAL_ROLES = ['admin', 'finance', 'manager', 'employee', 'warehouse'] as const;
+const FINANCE_VIEW_ROLES = ['admin', 'finance', 'manager'] as const;
+
 financeRoutes.use('*', requireTenant);
+// Explicitly block vendor role from ALL internal finance & analytics endpoints
+financeRoutes.use('*', requireRoles(...INTERNAL_ROLES));
 financeRoutes.use('*', async (c, next) => {
   await next();
   if (
@@ -60,6 +66,7 @@ async function loadBudgetsWithDepts(db: ReturnType<typeof getDb>, orgId: string)
       departmentName: schema.departments.name,
       departmentCode: schema.departments.code,
       fiscalYear: schema.budgets.fiscalYear,
+      period: schema.budgets.period,
       periodKey: schema.budgets.periodKey,
       allocatedPaise: schema.budgets.allocatedPaise,
       committedPaise: schema.budgets.committedPaise,
@@ -67,7 +74,13 @@ async function loadBudgetsWithDepts(db: ReturnType<typeof getDb>, orgId: string)
       alertThresholdPct: schema.budgets.alertThresholdPct,
     })
     .from(schema.budgets)
-    .innerJoin(schema.departments, eq(schema.budgets.departmentId, schema.departments.id))
+    .innerJoin(
+      schema.departments,
+      and(
+        eq(schema.budgets.departmentId, schema.departments.id),
+        eq(schema.departments.orgId, orgId),
+      ),
+    )
     .where(eq(schema.budgets.orgId, orgId))
     .all();
 }
@@ -96,51 +109,28 @@ async function loadInvoicesWithVendors(db: ReturnType<typeof getDb>, orgId: stri
       vendorEarlyPayDays: schema.vendors.earlyPayDays,
     })
     .from(schema.invoices)
-    .innerJoin(schema.vendors, eq(schema.invoices.vendorId, schema.vendors.id))
-    .innerJoin(schema.departments, eq(schema.invoices.departmentId, schema.departments.id))
+    .innerJoin(
+      schema.vendors,
+      and(eq(schema.invoices.vendorId, schema.vendors.id), eq(schema.vendors.orgId, orgId)),
+    )
+    .innerJoin(
+      schema.departments,
+      and(
+        eq(schema.invoices.departmentId, schema.departments.id),
+        eq(schema.departments.orgId, orgId),
+      ),
+    )
     .where(eq(schema.invoices.orgId, orgId))
     .all();
 }
 
-function buildMonthlySpendSeries(
-  invRows: { status: string; invoiceDate: string; paidAt: string | null; totalPaise: number }[],
-  totalAllocatedQuarterlyPaise: number,
-  totalSpentQuarterlyPaise: number,
-) {
-  const now = new Date();
-  const monthlyBudgetPaise = Math.max(Math.round(totalAllocatedQuarterlyPaise / 3), 0);
-  const months: { key: string; label: string }[] = [];
-
-  for (let i = 5; i >= 0; i--) {
-    const d = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - i, 1));
-    const key = d.toISOString().slice(0, 7);
-    const label = d.toLocaleDateString('en-IN', { month: 'short', timeZone: 'UTC' });
-    months.push({ key, label });
+function safeParseSpendChart(raw: string | null): SpendChatChart | null {
+  if (!raw) return null;
+  try {
+    return JSON.parse(raw) as SpendChatChart;
+  } catch {
+    return null;
   }
-
-  const bucket = new Map<string, number>();
-  for (const inv of invRows) {
-    if (!['paid', 'approved_to_pay', 'scheduled'].includes(inv.status)) continue;
-    const dateKey = (inv.paidAt ?? inv.invoiceDate).slice(0, 7);
-    bucket.set(dateKey, (bucket.get(dateKey) ?? 0) + inv.totalPaise);
-  }
-
-  const hasMultiMonthInvoices = bucket.size >= 3;
-  // Blend actual invoice data; if budget spend exceeds single-month invoices, reflect quarterly pace smoothly
-  const weights = [0.76, 0.84, 0.91, 0.88, 0.95, 1.0];
-  return months.map((m, idx) => {
-    const actual = bucket.get(m.key) ?? 0;
-    const baselinePace =
-      totalSpentQuarterlyPaise > 0
-        ? Math.round((totalSpentQuarterlyPaise / 3) * (weights[idx] ?? 0.9))
-        : 0;
-    const spendPaise = hasMultiMonthInvoices ? actual : Math.max(actual, baselinePace);
-    return {
-      month: m.label,
-      spendPaise,
-      budgetPaise: monthlyBudgetPaise,
-    };
-  });
 }
 
 // ============================================================
@@ -156,6 +146,7 @@ financeRoutes.get('/dashboard', async (c) => {
     { orgId: tenant.orgId, role: tenant.role, resource: 'dashboard' },
     60,
     async () => {
+      const canViewAuditLogs = (FINANCE_VIEW_ROLES as readonly string[]).includes(tenant.role);
       const [budgetRows, invRows, prRows, poRows, fraudRows, auditRows] = await Promise.all([
         loadBudgetsWithDepts(db, tenant.orgId),
         loadInvoicesWithVendors(db, tenant.orgId),
@@ -174,21 +165,23 @@ financeRoutes.get('/dashboard', async (c) => {
           .from(schema.fraudAlerts)
           .where(eq(schema.fraudAlerts.orgId, tenant.orgId))
           .all(),
-        db
-          .select({
-            id: schema.auditLogs.id,
-            action: schema.auditLogs.action,
-            entityType: schema.auditLogs.entityType,
-            entityId: schema.auditLogs.entityId,
-            actorName: schema.auditLogs.actorName,
-            createdAt: schema.auditLogs.createdAt,
-            summary: schema.auditLogs.summary,
-          })
-          .from(schema.auditLogs)
-          .where(eq(schema.auditLogs.orgId, tenant.orgId))
-          .orderBy(desc(schema.auditLogs.createdAt))
-          .limit(10)
-          .all(),
+        canViewAuditLogs
+          ? db
+              .select({
+                id: schema.auditLogs.id,
+                action: schema.auditLogs.action,
+                entityType: schema.auditLogs.entityType,
+                entityId: schema.auditLogs.entityId,
+                actorName: schema.auditLogs.actorName,
+                createdAt: schema.auditLogs.createdAt,
+                summary: schema.auditLogs.summary,
+              })
+              .from(schema.auditLogs)
+              .where(eq(schema.auditLogs.orgId, tenant.orgId))
+              .orderBy(desc(schema.auditLogs.createdAt))
+              .limit(10)
+              .all()
+          : Promise.resolve([]),
       ]);
 
       const totalAllocated = budgetRows.reduce((s, b) => s + b.allocatedPaise, 0);
@@ -204,7 +197,7 @@ financeRoutes.get('/dashboard', async (c) => {
           ? Number((((budgetSpent + totalCommitted) / totalAllocated) * 100).toFixed(1))
           : 0;
 
-      const monthlySpend = buildMonthlySpendSeries(invRows, totalAllocated, totalSpendPaise);
+      const monthlySpend = buildMonthlySpendSeries(invRows, budgetRows);
       const currMonth = monthlySpend[monthlySpend.length - 1]?.spendPaise ?? 0;
       const prevMonth = monthlySpend[monthlySpend.length - 2]?.spendPaise ?? 0;
       const spendDeltaPct = percentageChange(currMonth, prevMonth);
@@ -222,11 +215,18 @@ financeRoutes.get('/dashboard', async (c) => {
         .reduce((s, i) => s + i.totalPaise, 0);
       const fraudAlertsOpen = fraudRows.filter((f) => f.status === 'open').length;
 
-      const spendByDepartment = budgetRows.map((b) => ({
-        department: b.departmentName,
-        spendPaise: b.spentPaise,
-        allocatedPaise: b.allocatedPaise,
-      }));
+      const deptMap = new Map<string, { department: string; spendPaise: number; allocatedPaise: number }>();
+      for (const b of budgetRows) {
+        const cur = deptMap.get(b.departmentId) ?? {
+          department: b.departmentName,
+          spendPaise: 0,
+          allocatedPaise: 0,
+        };
+        cur.spendPaise += b.spentPaise;
+        cur.allocatedPaise += b.allocatedPaise;
+        deptMap.set(b.departmentId, cur);
+      }
+      const spendByDepartment = Array.from(deptMap.values());
 
       const catMap = new Map<string, number>();
       for (const inv of invRows) {
@@ -280,18 +280,22 @@ async function executePredefinedSpendQuery(
       const top = sorted[0];
       const total = sorted.reduce((s, r) => s + r.spentPaise, 0);
       return {
-        content: top
-          ? `Total recorded department spend is ${formatINRCompact(total)}. ${top.departmentName} leads with ${formatINRCompact(top.spentPaise)} (${Math.round((top.spentPaise / Math.max(total, 1)) * 100)}% of total).`
-          : 'No department spend records found yet.',
+        content:
+          top && total > 0
+            ? `Total recorded department spend is ${formatINRCompact(total)}. ${top.departmentName} leads with ${formatINRCompact(top.spentPaise)} (${Math.round((top.spentPaise / Math.max(total, 1)) * 100)}% of total).`
+            : 'No department spend has been recorded yet.',
         chart: {
           type: 'bar',
           title: 'Spend by Department (INR)',
           valueLabel: 'Spent',
           isCurrency: true,
-          data: sorted.map((r) => ({
-            label: r.departmentName,
-            value: Math.round(paiseToRupees(r.spentPaise)),
-          })),
+          data:
+            total > 0
+              ? sorted.map((r) => ({
+                  label: r.departmentName,
+                  value: Math.round(paiseToRupees(r.spentPaise)),
+                }))
+              : [],
         },
       };
     }
@@ -309,18 +313,22 @@ async function executePredefinedSpendQuery(
       const total = sorted.reduce((s, r) => s + r.paise, 0);
       const top = sorted[0];
       return {
-        content: top
-          ? `Across ${sorted.length} active categories, approved & paid invoice spend totals ${formatINRCompact(total)}. ${top.label} is the largest category at ${formatINRCompact(top.paise)}.`
-          : 'No categorized invoice spend found yet.',
+        content:
+          top && total > 0
+            ? `Across ${sorted.length} active categories, approved & paid invoice spend totals ${formatINRCompact(total)}. ${top.label} is the largest category at ${formatINRCompact(top.paise)}.`
+            : 'No categorized invoice spend found yet.',
         chart: {
           type: 'pie',
           title: 'Invoice Spend by Category (INR)',
           valueLabel: 'Spend',
           isCurrency: true,
-          data: sorted.map((r) => ({
-            label: r.label,
-            value: Math.round(paiseToRupees(r.paise)),
-          })),
+          data:
+            total > 0
+              ? sorted.map((r) => ({
+                  label: r.label,
+                  value: Math.round(paiseToRupees(r.paise)),
+                }))
+              : [],
         },
       };
     }
@@ -336,20 +344,25 @@ async function executePredefinedSpendQuery(
         .map(([label, paise]) => ({ label, paise }))
         .sort((a, b) => b.paise - a.paise)
         .slice(0, 6);
+      const total = sorted.reduce((s, r) => s + r.paise, 0);
       const top = sorted[0];
       return {
-        content: top
-          ? `Your top vendor by billed volume is ${top.label} at ${formatINRCompact(top.paise)}. Showing the top ${sorted.length} suppliers.`
-          : 'No vendor invoice spend found yet.',
+        content:
+          top && total > 0
+            ? `Your top vendor by billed volume is ${top.label} at ${formatINRCompact(top.paise)}. Showing the top ${sorted.length} suppliers.`
+            : 'No vendor invoice spend found yet.',
         chart: {
           type: 'bar',
           title: 'Top Vendors by Invoice Spend (INR)',
           valueLabel: 'Spend',
           isCurrency: true,
-          data: sorted.map((r) => ({
-            label: r.label.split(' ').slice(0, 2).join(' '),
-            value: Math.round(paiseToRupees(r.paise)),
-          })),
+          data:
+            total > 0
+              ? sorted.map((r) => ({
+                  label: r.label.split(' ').slice(0, 2).join(' '),
+                  value: Math.round(paiseToRupees(r.paise)),
+                }))
+              : [],
         },
       };
     }
@@ -359,24 +372,29 @@ async function executePredefinedSpendQuery(
         loadBudgetsWithDepts(db, orgId),
         loadInvoicesWithVendors(db, orgId),
       ]);
-      const alloc = budgetRows.reduce((s, b) => s + b.allocatedPaise, 0);
-      const spent = budgetRows.reduce((s, b) => s + b.spentPaise, 0);
-      const series = buildMonthlySpendSeries(invRows, alloc, spent);
+      const series = buildMonthlySpendSeries(invRows, budgetRows);
+      const totalSixMonth = series.reduce((s, x) => s + x.spendPaise, 0);
       const latest = series[series.length - 1];
       const prev = series[series.length - 2];
       const delta = percentageChange(latest?.spendPaise ?? 0, prev?.spendPaise ?? 0);
       return {
-        content: `6-month spend pace averages ${formatINRCompact(Math.round(series.reduce((s, x) => s + x.spendPaise, 0) / Math.max(series.length, 1)))}/month. Current month (${latest?.month ?? 'Now'}) is ${delta >= 0 ? `+${delta}%` : `${delta}%`} vs prior month against a ${formatINRCompact(latest?.budgetPaise ?? 0)} monthly budget.`,
+        content:
+          totalSixMonth > 0
+            ? `6-month actual invoice spend averages ${formatINRCompact(Math.round(totalSixMonth / Math.max(series.length, 1)))}/month. Current month (${latest?.month ?? 'Now'}) is ${delta >= 0 ? `+${delta}%` : `${delta}%`} vs prior month against a ${formatINRCompact(latest?.budgetPaise ?? 0)} monthly budget.`
+            : 'No invoice spend has been recorded in the last 6 months yet.',
         chart: {
           type: 'area',
           title: 'Monthly Spend vs Budget (INR)',
           valueLabel: 'Spend',
           isCurrency: true,
-          data: series.map((m) => ({
-            label: m.month,
-            value: Math.round(paiseToRupees(m.spendPaise)),
-            secondary: Math.round(paiseToRupees(m.budgetPaise)),
-          })),
+          data:
+            totalSixMonth > 0 || series.some((m) => m.budgetPaise > 0)
+              ? series.map((m) => ({
+                  label: m.month,
+                  value: Math.round(paiseToRupees(m.spendPaise)),
+                  secondary: Math.round(paiseToRupees(m.budgetPaise)),
+                }))
+              : [],
         },
       };
     }
@@ -387,7 +405,10 @@ async function executePredefinedSpendQuery(
       const forecasts = rows.map((r) => computeDepartmentForecast(r, window));
       const watchOrOver = forecasts.filter((f) => f.riskStatus !== 'on_track');
       return {
-        content: `${watchOrOver.length} of ${forecasts.length} departments are on watch or projected over budget for this quarter. Total allocated is ${formatINRCompact(forecasts.reduce((s, f) => s + f.allocatedPaise, 0))} vs ${formatINRCompact(forecasts.reduce((s, f) => s + f.totalCommittedAndSpentPaise, 0))} spent + committed.`,
+        content:
+          forecasts.length > 0
+            ? `${watchOrOver.length} of ${forecasts.length} departments are on watch or projected over budget for this quarter. Total allocated is ${formatINRCompact(forecasts.reduce((s, f) => s + f.allocatedPaise, 0))} vs ${formatINRCompact(forecasts.reduce((s, f) => s + f.totalCommittedAndSpentPaise, 0))} spent + committed.`
+            : 'No department budgets found yet. Configure department budgets to track utilization.',
         chart: {
           type: 'bar',
           title: 'Budget Allocated vs Spent + Committed (INR)',
@@ -405,7 +426,10 @@ async function executePredefinedSpendQuery(
     case 'flagged_invoices_summary': {
       const invRows = await loadInvoicesWithVendors(db, orgId);
       const flagged = invRows.filter(
-        (i) => i.status === 'flagged' || i.status === 'disputed' || i.fraudScore >= 60,
+        (i) =>
+          i.status === 'flagged' ||
+          i.status === 'disputed' ||
+          (i.fraudScore >= 60 && i.status !== 'rejected'),
       );
       const totalRisk = flagged.reduce((s, i) => s + i.totalPaise, 0);
       return {
@@ -529,7 +553,10 @@ async function executePredefinedSpendQuery(
       );
       const top = est.byCategory[0];
       return {
-        content: `Rough spend-based estimate: ${est.totalTonnesCo2e} tCO2e (${est.totalKgCo2e} kg) across ${est.invoiceCount} approved/paid invoices.${top ? ` Highest category: ${top.category} (${top.kgCo2e} kg CO2e).` : ''} Note: proxy estimate only.`,
+        content:
+          est.invoiceCount > 0
+            ? `Rough spend-based estimate: ${est.totalTonnesCo2e} tCO2e (${est.totalKgCo2e} kg) across ${est.invoiceCount} approved/paid invoices.${top ? ` Highest category: ${top.category} (${top.kgCo2e} kg CO2e).` : ''} Note: proxy estimate only.`
+            : 'No approved or paid invoices found yet to estimate carbon emissions. Proxy factors are ready once invoices are approved.',
         chart: {
           type: 'bar',
           title: 'Est. Emissions by Category (kg CO2e)',
@@ -545,7 +572,7 @@ async function executePredefinedSpendQuery(
   }
 }
 
-financeRoutes.get('/spend-chat/history', async (c) => {
+financeRoutes.get('/spend-chat/history', requireRoles(...FINANCE_VIEW_ROLES), async (c) => {
   const tenant = c.get('tenant')!;
   const user = c.get('user')!;
   const db = getDb(c.env.DB);
@@ -572,14 +599,14 @@ financeRoutes.get('/spend-chat/history', async (c) => {
       r.queryKey && isWhitelistedSpendChatKey(r.queryKey)
         ? SPEND_CHAT_QUERY_LABELS[r.queryKey]
         : null,
-    chart: r.chartJson ? (JSON.parse(r.chartJson) as SpendChatChart) : null,
+    chart: safeParseSpendChart(r.chartJson),
     createdAt: r.createdAt,
   }));
 
   return ok(c, messages);
 });
 
-financeRoutes.post('/spend-chat', async (c) => {
+financeRoutes.post('/spend-chat', requireRoles(...FINANCE_VIEW_ROLES), async (c) => {
   const tenant = c.get('tenant')!;
   const user = c.get('user')!;
   const body = await c.req.json().catch(() => null);
@@ -669,7 +696,7 @@ financeRoutes.post('/spend-chat', async (c) => {
   });
 });
 
-financeRoutes.delete('/spend-chat/history', async (c) => {
+financeRoutes.delete('/spend-chat/history', requireRoles(...FINANCE_VIEW_ROLES), async (c) => {
   const tenant = c.get('tenant')!;
   const user = c.get('user')!;
   const db = getDb(c.env.DB);
@@ -690,7 +717,7 @@ financeRoutes.delete('/spend-chat/history', async (c) => {
 // 3. GET /forecasting
 // ============================================================
 
-financeRoutes.get('/forecasting', async (c) => {
+financeRoutes.get('/forecasting', requireRoles(...FINANCE_VIEW_ROLES), async (c) => {
   const tenant = c.get('tenant')!;
   const db = getDb(c.env.DB);
 
@@ -760,7 +787,7 @@ financeRoutes.post('/simulator/what-if', async (c) => {
 // 5. GET /early-pay
 // ============================================================
 
-financeRoutes.get('/early-pay', async (c) => {
+financeRoutes.get('/early-pay', requireRoles(...FINANCE_VIEW_ROLES), async (c) => {
   const tenant = c.get('tenant')!;
   const rawHurdle = Number(c.req.query('hurdleRatePct') ?? 12);
   const hurdleRatePct = Number.isFinite(rawHurdle)
@@ -797,7 +824,7 @@ financeRoutes.get('/early-pay', async (c) => {
 // 6. GET /cash-flow
 // ============================================================
 
-financeRoutes.get('/cash-flow', async (c) => {
+financeRoutes.get('/cash-flow', requireRoles(...FINANCE_VIEW_ROLES), async (c) => {
   const tenant = c.get('tenant')!;
   const db = getDb(c.env.DB);
 
@@ -814,7 +841,10 @@ financeRoutes.get('/cash-flow', async (c) => {
         status: schema.contracts.status,
       })
       .from(schema.contracts)
-      .innerJoin(schema.vendors, eq(schema.contracts.vendorId, schema.vendors.id))
+      .innerJoin(
+        schema.vendors,
+        and(eq(schema.contracts.vendorId, schema.vendors.id), eq(schema.vendors.orgId, tenant.orgId)),
+      )
       .where(eq(schema.contracts.orgId, tenant.orgId))
       .all(),
   ]);
@@ -845,7 +875,7 @@ financeRoutes.get('/carbon', async (c) => {
   const tenant = c.get('tenant')!;
   const db = getDb(c.env.DB);
 
-  const [invRows, factorRows] = await Promise.all([
+  const [invRows, factorRows, vendorRows] = await Promise.all([
     loadInvoicesWithVendors(db, tenant.orgId),
     db
       .select()
@@ -853,7 +883,14 @@ financeRoutes.get('/carbon', async (c) => {
       .where(eq(schema.emissionFactors.orgId, tenant.orgId))
       .orderBy(schema.emissionFactors.category)
       .all(),
+    db
+      .select({ id: schema.vendors.id, name: schema.vendors.name })
+      .from(schema.vendors)
+      .where(eq(schema.vendors.orgId, tenant.orgId))
+      .all(),
   ]);
+
+  const vendorNameMap = new Map(vendorRows.map((v) => [v.id, v.name]));
 
   const estimate = computeCarbonEstimate(
     invRows.map((i) => ({
@@ -864,7 +901,10 @@ financeRoutes.get('/carbon', async (c) => {
       status: i.status,
       totalPaise: i.totalPaise,
     })),
-    factorRows,
+    factorRows.map((f) => ({
+      ...f,
+      vendorName: f.vendorId ? (vendorNameMap.get(f.vendorId) ?? null) : null,
+    })),
   );
 
   return ok(c, estimate);
@@ -881,6 +921,19 @@ financeRoutes.put('/carbon/factors', requireRoles('admin', 'finance'), async (c)
 
   const db = getDb(c.env.DB);
   const vendorId = parsed.data.vendorId ?? null;
+
+  // Enforce org scoping when overriding a vendor-specific emission factor
+  if (vendorId) {
+    const vendor = await db
+      .select({ id: schema.vendors.id })
+      .from(schema.vendors)
+      .where(and(eq(schema.vendors.id, vendorId), eq(schema.vendors.orgId, tenant.orgId)))
+      .get();
+    if (!vendor) {
+      return fail(c, 'NOT_FOUND', 'Vendor not found in this organization', 404);
+    }
+  }
+
   const whereClause = vendorId
     ? and(
         eq(schema.emissionFactors.orgId, tenant.orgId),
@@ -909,7 +962,12 @@ financeRoutes.put('/carbon/factors', requireRoles('admin', 'finance'), async (c)
         updatedBy: user.id,
         updatedAt,
       })
-      .where(eq(schema.emissionFactors.id, existing.id));
+      .where(
+        and(
+          eq(schema.emissionFactors.id, existing.id),
+          eq(schema.emissionFactors.orgId, tenant.orgId),
+        ),
+      );
   } else {
     factorId = generateId('ef');
     await db.insert(schema.emissionFactors).values({

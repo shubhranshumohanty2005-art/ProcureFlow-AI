@@ -21,7 +21,7 @@ import {
 import { DEFAULT_CATEGORIES } from '@shared/constants.ts';
 import { formatINR, formatINRCompact, paiseToRupees, rupeesToPaise } from '@shared/money.ts';
 import { api } from '@/lib/api';
-import { KpiCard, PageHeader } from '@/components/shared/DataStates';
+import { ErrorState, KpiCard, PageHeader } from '@/components/shared/DataStates';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input, Label } from '@/components/ui/input';
@@ -325,6 +325,15 @@ export function SimulatorPage() {
 
         {/* Results Panel */}
         <div className="lg:col-span-7 space-y-4">
+          {simMutation.isError && (
+            <ErrorState
+              message={
+                simMutation.error instanceof Error
+                  ? simMutation.error.message
+                  : 'Unable to run simulation'
+              }
+            />
+          )}
           {result && (
             <>
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">

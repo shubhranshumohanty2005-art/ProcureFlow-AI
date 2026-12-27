@@ -1,12 +1,19 @@
 import { describe, expect, it } from 'vitest';
+import { Hono } from 'hono';
+import { DEFAULT_CATEGORIES } from '@shared/constants.ts';
 import { SPEND_CHAT_QUERY_KEYS } from '@shared/schemas.ts';
+import type { Role } from '@shared/constants.ts';
+import type { AppEnv, Env } from '../../env.ts';
+import { financeRoutes } from './routes.ts';
 import {
   buildCashFlowCalendar,
+  buildMonthlySpendSeries,
   calculateWhatIfScenario,
   CARBON_DISCLAIMER,
   classifySpendChatIntentDeterministic,
   computeCarbonEstimate,
   computeDepartmentForecast,
+  computeMonthlyBudgetPaise,
   isWhitelistedSpendChatKey,
   rankEarlyPayOpportunities,
 } from './service.ts';
@@ -344,5 +351,398 @@ describe('Cash Flow Calendar builder', () => {
     expect(cal.summary.earlyPaySavingsWindowPaise).toBe(200000);
     expect(cal.summary.expiringContractsCount).toBe(1);
     expect(cal.groupedByDate['2026-12-15']?.[0]?.type).toBe('early_pay_cutoff');
+  });
+
+  it('returns empty events and zero summary for an empty org', () => {
+    const cal = buildCashFlowCalendar({
+      todayIso: '2026-12-10',
+      invoices: [],
+      contracts: [],
+    });
+
+    expect(cal.events).toHaveLength(0);
+    expect(cal.summary.paidLast30Paise).toBe(0);
+    expect(cal.summary.dueNext7Paise).toBe(0);
+    expect(cal.summary.dueNext30Paise).toBe(0);
+    expect(cal.summary.dueNext60Paise).toBe(0);
+    expect(cal.summary.earlyPaySavingsWindowPaise).toBe(0);
+    expect(cal.summary.expiringContractsCount).toBe(0);
+  });
+});
+
+describe('Monthly spend series (strictly real data — no synthetic weights)', () => {
+  it('returns strictly zeros across all 6 months for an empty org', () => {
+    const series = buildMonthlySpendSeries([], [], new Date('2026-12-15T00:00:00Z'));
+    expect(series).toHaveLength(6);
+    for (const point of series) {
+      expect(point.spendPaise).toBe(0);
+      expect(point.budgetPaise).toBe(0);
+    }
+  });
+
+  it('never fabricates historical spend when only a single month has invoices', () => {
+    const series = buildMonthlySpendSeries(
+      [
+        {
+          status: 'paid',
+          invoiceDate: '2026-12-02',
+          paidAt: '2026-12-05T00:00:00Z',
+          totalPaise: 25000000,
+        },
+        {
+          status: 'draft',
+          invoiceDate: '2026-11-10',
+          paidAt: null,
+          totalPaise: 99999999,
+        },
+        {
+          status: 'rejected',
+          invoiceDate: '2026-10-10',
+          paidAt: null,
+          totalPaise: 88888888,
+        },
+      ],
+      [{ allocatedPaise: 30000000, period: 'quarterly' }],
+      new Date('2026-12-15T00:00:00Z'),
+    );
+
+    expect(series).toHaveLength(6);
+    // Prior 5 months MUST be strictly 0 (no synthetic weights)
+    for (const prev of series.slice(0, 5)) {
+      expect(prev.spendPaise).toBe(0);
+      expect(prev.budgetPaise).toBe(10000000);
+    }
+    expect(series[5]?.spendPaise).toBe(25000000);
+    expect(series[5]?.budgetPaise).toBe(10000000);
+  });
+
+  it('normalizes annual, quarterly, and monthly budgets accurately', () => {
+    expect(
+      computeMonthlyBudgetPaise([
+        { allocatedPaise: 1200000, period: 'annual' }, // 100,000/mo
+        { allocatedPaise: 600000, period: 'quarterly' }, // 200,000/mo
+        { allocatedPaise: 50000, period: 'monthly' }, // 50,000/mo
+      ]),
+    ).toBe(350000);
+  });
+});
+
+describe('Early pay & Carbon empty/edge safety', () => {
+  it('returns zero acceleration and zero APR when cutoffDate is on or after dueDate', () => {
+    const res = rankEarlyPayOpportunities(
+      [
+        {
+          invoiceId: 'inv_edge',
+          invoiceNumber: 'INV-EDGE',
+          vendorId: 'v1',
+          vendorName: 'Edge Vendor',
+          departmentName: 'Ops',
+          status: 'approved_to_pay',
+          totalPaise: 10000000,
+          invoiceDate: '2026-12-01',
+          dueDate: '2026-12-15',
+          earlyPayDueDate: '2026-12-20', // after due date!
+          invoiceEarlyPayDiscountPaise: 200000,
+          vendorPaymentTermsDays: 14,
+          vendorEarlyPayDiscountPct: 2,
+          vendorEarlyPayDays: 19,
+        },
+      ],
+      12,
+      '2026-12-05',
+    );
+    expect(res.opportunities[0]?.daysAccelerated).toBe(0);
+    expect(res.opportunities[0]?.impliedApr).toBe(0);
+    expect(res.opportunities[0]?.recommendation).toBe('hold_cash');
+    expect(res.recommendedCount).toBe(0);
+  });
+
+  it('returns zero emissions and all 8 editable default proxy factors for an empty org', () => {
+    const est = computeCarbonEstimate([], []);
+    expect(est.isEstimate).toBe(true);
+    expect(est.disclaimer).toBe(CARBON_DISCLAIMER);
+    expect(est.invoiceCount).toBe(0);
+    expect(est.totalSpendPaise).toBe(0);
+    expect(est.totalKgCo2e).toBe(0);
+    expect(est.totalTonnesCo2e).toBe(0);
+    expect(est.byCategory).toHaveLength(0);
+    expect(est.byVendor).toHaveLength(0);
+    expect(est.factors).toHaveLength(DEFAULT_CATEGORIES.length);
+    expect(est.factors.every((f) => !f.isCustom && f.vendorId === null)).toBe(true);
+  });
+});
+
+// ============================================================
+// HTTP Integration Tests for RBAC, Empty-Org & Cross-Org Safety
+// ============================================================
+
+interface RecordedQuery {
+  sql: string;
+  params: unknown[];
+}
+
+function createFakeD1(
+  responder: (sql: string, params: unknown[]) => unknown[] = () => [],
+): { db: D1Database; queries: RecordedQuery[] } {
+  const queries: RecordedQuery[] = [];
+  const makeStmt = (sql: string, params: unknown[] = []): D1PreparedStatement =>
+    ({
+      bind: (...nextParams: unknown[]) => makeStmt(sql, nextParams),
+      all: async () => {
+        queries.push({ sql, params });
+        return { success: true, results: responder(sql, params), meta: {} };
+      },
+      first: async () => {
+        queries.push({ sql, params });
+        return responder(sql, params)[0] ?? null;
+      },
+      raw: async () => {
+        queries.push({ sql, params });
+        return responder(sql, params).map((row) =>
+          row && typeof row === 'object' ? Object.values(row as Record<string, unknown>) : [],
+        );
+      },
+      run: async () => {
+        queries.push({ sql, params });
+        return { success: true, results: [], meta: { changes: 1 } };
+      },
+    }) as unknown as D1PreparedStatement;
+
+  const db = {
+    prepare: (sql: string) => makeStmt(sql),
+    batch: async (stmts: D1PreparedStatement[]) =>
+      Promise.all(stmts.map((s) => s.all())),
+    exec: async () => ({ count: 0, duration: 0 }),
+    dump: async () => new ArrayBuffer(0),
+  } as unknown as D1Database;
+
+  return { db, queries };
+}
+
+function createFinanceTestApp(opts: {
+  role: Role;
+  orgId?: string;
+  userId?: string;
+  dbResponder?: (sql: string, params: unknown[]) => unknown[];
+}) {
+  const { db, queries } = createFakeD1(opts.dbResponder);
+  const app = new Hono<AppEnv>();
+  const orgId = opts.orgId ?? 'org_alpha';
+  const userId = opts.userId ?? 'usr_1';
+
+  app.use('*', async (c, next) => {
+    c.set('user', {
+      id: userId,
+      firebaseUid: null,
+      email: 'tester@example.com',
+      name: 'Test User',
+      avatarUrl: null,
+      emailVerified: true,
+      telegramChatId: null,
+    });
+    c.set('tenant', {
+      orgId,
+      orgName: 'Test Org',
+      orgSlug: 'test-org',
+      role: opts.role,
+      departmentId: null,
+      vendorId: opts.role === 'vendor' ? 'vnd_1' : null,
+    });
+    await next();
+  });
+
+  app.route('/api/finance', financeRoutes);
+
+  const env = {
+    DB: db,
+    ENVIRONMENT: 'test',
+    DEMO_MODE: 'false',
+    APP_URL: 'http://localhost:5173',
+  } as unknown as Env;
+
+  return { app, env, queries };
+}
+
+describe('Finance HTTP RBAC & tenant isolation', () => {
+  it('blocks vendor role with 403 on EVERY internal finance endpoint', async () => {
+    const { app, env, queries } = createFinanceTestApp({ role: 'vendor' });
+
+    const endpoints: [string, string, unknown?][] = [
+      ['GET', '/api/finance/dashboard'],
+      ['GET', '/api/finance/spend-chat/history'],
+      ['POST', '/api/finance/spend-chat', { message: 'Show spend by department' }],
+      ['DELETE', '/api/finance/spend-chat/history'],
+      ['GET', '/api/finance/forecasting'],
+      [
+        'POST',
+        '/api/finance/simulator/what-if',
+        {
+          mode: 'vendor_switch',
+          category: 'IT Hardware',
+          quantity: 1,
+          baselineUnitPricePaise: 10000,
+          targetUnitPricePaise: 9000,
+        },
+      ],
+      ['GET', '/api/finance/early-pay'],
+      ['GET', '/api/finance/cash-flow'],
+      ['GET', '/api/finance/carbon'],
+      [
+        'PUT',
+        '/api/finance/carbon/factors',
+        { category: 'Logistics', factorKgCo2PerInr: 0.01 },
+      ],
+    ];
+
+    for (const [method, path, body] of endpoints) {
+      const res = await app.request(
+        path,
+        {
+          method,
+          headers: body ? { 'Content-Type': 'application/json' } : undefined,
+          body: body ? JSON.stringify(body) : undefined,
+        },
+        env,
+      );
+      expect(res.status, `${method} ${path} should be 403 for vendor`).toBe(403);
+    }
+
+    // Vendor must never even trigger a single D1 query on finance routes
+    expect(queries).toHaveLength(0);
+  });
+
+  it('restricts finance-planning endpoints for employee/warehouse and omits audit logs from dashboard', async () => {
+    for (const role of ['employee', 'warehouse'] as const) {
+      const { app, env, queries } = createFinanceTestApp({ role });
+
+      for (const path of [
+        '/api/finance/spend-chat/history',
+        '/api/finance/forecasting',
+        '/api/finance/early-pay',
+        '/api/finance/cash-flow',
+      ]) {
+        const res = await app.request(path, { method: 'GET' }, env);
+        expect(res.status, `GET ${path} should be 403 for ${role}`).toBe(403);
+      }
+
+      const dashRes = await app.request('/api/finance/dashboard', { method: 'GET' }, env);
+      expect(dashRes.status).toBe(200);
+      const dashJson = (await dashRes.json()) as { data: { recentActivity: unknown[] } };
+      expect(dashJson.data.recentActivity).toEqual([]);
+      expect(queries.some((q) => q.sql.toLowerCase().includes('audit_logs'))).toBe(false);
+    }
+  });
+
+  it('returns honest zero-data responses for an empty org and scopes queries by orgId', async () => {
+    const { app, env, queries } = createFinanceTestApp({ role: 'finance', orgId: 'org_empty' });
+
+    const dashRes = await app.request('/api/finance/dashboard', { method: 'GET' }, env);
+    expect(dashRes.status).toBe(200);
+    const dash = (await dashRes.json()) as {
+      data: {
+        totalSpendPaise: number;
+        spendDeltaPct: number;
+        openPrCount: number;
+        openPoCount: number;
+        budgetUtilizationPct: number;
+        monthlySpend: { spendPaise: number; budgetPaise: number }[];
+        spendByDepartment: unknown[];
+        spendByCategory: unknown[];
+        recentActivity: unknown[];
+      };
+    };
+    expect(dash.data.totalSpendPaise).toBe(0);
+    expect(dash.data.spendDeltaPct).toBe(0);
+    expect(dash.data.openPrCount).toBe(0);
+    expect(dash.data.openPoCount).toBe(0);
+    expect(dash.data.budgetUtilizationPct).toBe(0);
+    expect(dash.data.monthlySpend.every((m) => m.spendPaise === 0 && m.budgetPaise === 0)).toBe(true);
+    expect(dash.data.spendByDepartment).toEqual([]);
+    expect(dash.data.spendByCategory).toEqual([]);
+    expect(dash.data.recentActivity).toEqual([]);
+
+    // Every query executed must bind the caller's orgId
+    expect(queries.length).toBeGreaterThan(0);
+    for (const q of queries) {
+      expect(q.params).toContain('org_empty');
+    }
+
+    const carbonRes = await app.request('/api/finance/carbon', { method: 'GET' }, env);
+    expect(carbonRes.status).toBe(200);
+    const carbon = (await carbonRes.json()) as {
+      data: { totalKgCo2e: number; invoiceCount: number; factors: { isCustom: boolean }[] };
+    };
+    expect(carbon.data.totalKgCo2e).toBe(0);
+    expect(carbon.data.invoiceCount).toBe(0);
+    expect(carbon.data.factors).toHaveLength(DEFAULT_CATEGORIES.length);
+
+    for (const prompt of [
+      'Monthly spend trend over 6 months',
+      'Show spend by department',
+      'Show budget vs actual utilization',
+      'Estimated carbon emissions by category',
+    ]) {
+      const chatRes = await app.request(
+        '/api/finance/spend-chat',
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ message: prompt }),
+        },
+        env,
+      );
+      expect(chatRes.status).toBe(200);
+      const chat = (await chatRes.json()) as {
+        data: {
+          safetyMode: string;
+          assistantMessage: { content: string; chart: { data: unknown[] } };
+        };
+      };
+      expect(chat.data.safetyMode).toBe('parameterized_query_only');
+      expect(chat.data.assistantMessage.chart.data).toEqual([]);
+      expect(chat.data.assistantMessage.content.toLowerCase()).toContain('no ');
+    }
+  });
+
+  it('blocks cross-org vendor override in PUT /carbon/factors with 404', async () => {
+    const { app, env, queries } = createFinanceTestApp({
+      role: 'admin',
+      orgId: 'org_a',
+      dbResponder: () => [], // vendor from org_b does not exist in org_a
+    });
+
+    const res = await app.request(
+      '/api/finance/carbon/factors',
+      {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          category: 'Logistics',
+          vendorId: 'vnd_belongs_to_org_b',
+          factorKgCo2PerInr: 0.004,
+        }),
+      },
+      env,
+    );
+
+    expect(res.status).toBe(404);
+    expect(queries.some((q) => q.params.includes('vnd_belongs_to_org_b') && q.params.includes('org_a'))).toBe(true);
+    expect(queries.some((q) => q.sql.toLowerCase().startsWith('insert'))).toBe(false);
+  });
+
+  it('handles malformed chartJson safely in GET /spend-chat/history without 500', async () => {
+    const { app, env } = createFinanceTestApp({
+      role: 'finance',
+      orgId: 'org_a',
+      dbResponder: () => [
+        // Drizzle raw() returns array-order columns matching schema.spendChatMessages
+        ['msg_1', 'org_a', 'usr_1', 'assistant', 'Test content', 'spend_by_department', '{bad-json', '2026-12-01T00:00:00Z'],
+      ],
+    });
+
+    const res = await app.request('/api/finance/spend-chat/history', { method: 'GET' }, env);
+    expect(res.status).toBe(200);
+    const json = (await res.json()) as { data: { chart: unknown }[] };
+    expect(json.data[0]?.chart).toBeNull();
   });
 });

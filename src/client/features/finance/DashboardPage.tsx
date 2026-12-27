@@ -103,6 +103,15 @@ export function DashboardPage() {
   }));
 
   const totalCategoryPaise = data.spendByCategory.reduce((s, c) => s + c.spendPaise, 0);
+  const hasMonthlyActivity = monthlyChartData.some((m) => m.spend > 0 || m.budget > 0);
+  const isEmptyOrg =
+    data.totalSpendPaise === 0 &&
+    data.openPrCount === 0 &&
+    data.openPoCount === 0 &&
+    data.readyToPayPaise === 0 &&
+    data.flaggedInvoiceCount === 0 &&
+    deptChartData.length === 0 &&
+    categoryChartData.length === 0;
 
   return (
     <div className="space-y-6">
@@ -173,6 +182,31 @@ export function DashboardPage() {
         />
       </div>
 
+      {/* Empty Org Onboarding Banner */}
+      {isEmptyOrg && (
+        <Card className="border-dashed border-indigo-200 dark:border-indigo-900/60">
+          <CardContent className="flex flex-col gap-3 p-5 sm:flex-row sm:items-center sm:justify-between">
+            <div>
+              <h2 className="text-sm font-semibold text-foreground">Your dashboard is ready for real data</h2>
+              <p className="mt-0.5 text-xs text-muted">
+                No spend, purchase requests, budgets, or invoices have been recorded for this organization yet.
+              </p>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              <Button variant="outline" size="sm" asChild>
+                <Link to="/budgets">Set Budgets</Link>
+              </Button>
+              <Button size="sm" asChild>
+                <Link to="/requests">
+                  <Plus className="h-3.5 w-3.5" />
+                  Create First Request
+                </Link>
+              </Button>
+            </div>
+          </CardContent>
+        </Card>
+      )}
+
       {/* Primary Charts Row */}
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
         <Card className="lg:col-span-2">
@@ -184,8 +218,8 @@ export function DashboardPage() {
             <Badge variant="outline" className="tabular-nums">INR</Badge>
           </CardHeader>
           <CardContent className="h-[290px] pt-2">
-            {monthlyChartData.length === 0 ? (
-              <EmptyState title="No monthly data" description="Spend trend will appear once invoices or budgets are recorded." />
+            {!hasMonthlyActivity ? (
+              <EmptyState title="No monthly data yet" description="Spend trend will appear once invoices or budgets are recorded." />
             ) : (
               <ResponsiveContainer width="100%" height="100%">
                 <AreaChart data={monthlyChartData} margin={{ top: 8, right: 12, left: 0, bottom: 0 }}>
