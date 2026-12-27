@@ -8,6 +8,7 @@ import { sendTelegramMessage } from '../../services/telegram.ts';
 import { escapeTelegramHtml } from './service.ts';
 
 export interface CronSweepSummary {
+  orgId?: string;
   startedAt: string;
   finishedAt: string;
   contractsExpiringNotified: number;
@@ -72,7 +73,11 @@ async function notifyTelegramSubscribers(
  * 4) Returns/disputes with overdue nextFollowUpAt -> follow-up notifications
  * 5) Clean expired rateLimits & old consumed/expired email OTP rows
  */
-export async function runScheduledTasks(env: Env): Promise<CronSweepSummary> {
+export async function runScheduledTasks(
+  env: Env,
+  options?: { orgId?: string },
+): Promise<CronSweepSummary> {
+  const scopedOrgId = options?.orgId?.trim() || undefined;
   const startedAt = nowIso();
   const db = getDb(env.DB);
   const errors: string[] = [];
@@ -93,16 +98,18 @@ export async function runScheduledTasks(env: Env): Promise<CronSweepSummary> {
 
   // 1) Contracts expiring within 30 days
   try {
+    const contractConds = [
+      isNull(schema.contracts.reminderSentAt),
+      lte(schema.contracts.endDate, plus30DaysStr),
+      notInArray(schema.contracts.status, ['expired', 'terminated', 'renewed', 'draft']),
+    ];
+    if (scopedOrgId) {
+      contractConds.push(eq(schema.contracts.orgId, scopedOrgId));
+    }
     const expiringContracts = await db
       .select()
       .from(schema.contracts)
-      .where(
-        and(
-          isNull(schema.contracts.reminderSentAt),
-          lte(schema.contracts.endDate, plus30DaysStr),
-          notInArray(schema.contracts.status, ['expired', 'terminated', 'renewed', 'draft']),
-        ),
-      )
+      .where(and(...contractConds))
       .all();
 
     for (const contract of expiringContracts) {
@@ -150,7 +157,13 @@ export async function runScheduledTasks(env: Env): Promise<CronSweepSummary> {
 
   // 2) Inventory low stock / reorder point
   try {
-    const allInventory = await db.select().from(schema.inventoryItems).all();
+    const allInventory = scopedOrgId
+      ? await db
+          .select()
+          .from(schema.inventoryItems)
+          .where(eq(schema.inventoryItems.orgId, scopedOrgId))
+          .all()
+      : await db.select().from(schema.inventoryItems).all();
     const lowStockItems = allInventory.filter((item) => item.currentStock <= item.reorderPoint);
 
     for (const item of lowStockItems) {
@@ -209,7 +222,14 @@ export async function runScheduledTasks(env: Env): Promise<CronSweepSummary> {
     const pendingSteps = await db
       .select()
       .from(schema.approvalSteps)
-      .where(eq(schema.approvalSteps.status, 'pending'))
+      .where(
+        scopedOrgId
+          ? and(
+              eq(schema.approvalSteps.status, 'pending'),
+              eq(schema.approvalSteps.orgId, scopedOrgId),
+            )
+          : eq(schema.approvalSteps.status, 'pending'),
+      )
       .all();
 
     const rulesCache = new Map<string, number>();
@@ -289,16 +309,18 @@ export async function runScheduledTasks(env: Env): Promise<CronSweepSummary> {
 
   // 4) Returns / disputes with overdue nextFollowUpAt
   try {
+    const disputeConds = [
+      isNotNull(schema.returnsDisputes.nextFollowUpAt),
+      lte(schema.returnsDisputes.nextFollowUpAt, nowStr),
+      notInArray(schema.returnsDisputes.status, ['closed', 'credit_issued']),
+    ];
+    if (scopedOrgId) {
+      disputeConds.push(eq(schema.returnsDisputes.orgId, scopedOrgId));
+    }
     const overdueDisputes = await db
       .select()
       .from(schema.returnsDisputes)
-      .where(
-        and(
-          isNotNull(schema.returnsDisputes.nextFollowUpAt),
-          lte(schema.returnsDisputes.nextFollowUpAt, nowStr),
-          notInArray(schema.returnsDisputes.status, ['closed', 'credit_issued']),
-        ),
-      )
+      .where(and(...disputeConds))
       .all();
 
     for (const dispute of overdueDisputes) {
@@ -353,29 +375,32 @@ export async function runScheduledTasks(env: Env): Promise<CronSweepSummary> {
     errors.push(`disputes: ${err instanceof Error ? err.message : 'unknown error'}`);
   }
 
-  // 5) Clean expired rateLimits & old consumed/expired OTP rows
-  try {
-    const rateRes = await env.DB.prepare('DELETE FROM rate_limits WHERE expires_at < ?')
-      .bind(nowSec)
-      .run();
-    rateLimitsCleaned = Number(rateRes.meta?.changes ?? 0);
-  } catch (err) {
-    errors.push(`rate_limits: ${err instanceof Error ? err.message : 'unknown error'}`);
-  }
+  // 5) Clean expired rateLimits & old consumed/expired OTP rows (global cron only)
+  if (!scopedOrgId) {
+    try {
+      const rateRes = await env.DB.prepare('DELETE FROM rate_limits WHERE expires_at < ?')
+        .bind(nowSec)
+        .run();
+      rateLimitsCleaned = Number(rateRes.meta?.changes ?? 0);
+    } catch (err) {
+      errors.push(`rate_limits: ${err instanceof Error ? err.message : 'unknown error'}`);
+    }
 
-  try {
-    const otpRes = await env.DB.prepare(
-      'DELETE FROM email_otp_codes WHERE (consumed_at IS NOT NULL AND consumed_at < ?) OR expires_at < ?',
-    )
-      .bind(minus24HoursStr, minus24HoursStr)
-      .run();
-    otpRowsCleaned = Number(otpRes.meta?.changes ?? 0);
-  } catch (err) {
-    errors.push(`email_otp_codes: ${err instanceof Error ? err.message : 'unknown error'}`);
+    try {
+      const otpRes = await env.DB.prepare(
+        'DELETE FROM email_otp_codes WHERE (consumed_at IS NOT NULL AND consumed_at < ?) OR expires_at < ?',
+      )
+        .bind(minus24HoursStr, minus24HoursStr)
+        .run();
+      otpRowsCleaned = Number(otpRes.meta?.changes ?? 0);
+    } catch (err) {
+      errors.push(`email_otp_codes: ${err instanceof Error ? err.message : 'unknown error'}`);
+    }
   }
 
   const finishedAt = nowIso();
   const summary: CronSweepSummary = {
+    ...(scopedOrgId ? { orgId: scopedOrgId } : {}),
     startedAt,
     finishedAt,
     contractsExpiringNotified,
@@ -391,7 +416,7 @@ export async function runScheduledTasks(env: Env): Promise<CronSweepSummary> {
   try {
     await db.insert(schema.cronRuns).values({
       id: generateId('cron'),
-      jobName: 'procurement_sweep',
+      jobName: scopedOrgId ? `org_sweep:${scopedOrgId}` : 'procurement_sweep',
       status: errors.length === 0 ? 'success' : 'failed',
       summaryJson: JSON.stringify(summary),
       startedAt,

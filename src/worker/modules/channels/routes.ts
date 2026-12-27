@@ -1,5 +1,5 @@
 import { Hono } from 'hono';
-import { and, desc, eq, gt, isNull, sql } from 'drizzle-orm';
+import { and, desc, eq, gt, isNull, ne, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { PR_SOURCES, type PrStatus } from '@shared/constants.ts';
 import { AUDIT_ACTIONS, NOTIFICATION_TYPES } from '@shared/events.ts';
@@ -59,8 +59,18 @@ interface TelegramUpdate {
 // ============================================================
 
 channelsRoutes.post('/telegram/webhook', async (c) => {
+  const isProd = c.env.ENVIRONMENT === 'production';
+  const expectedSecret = c.env.TELEGRAM_WEBHOOK_SECRET?.trim();
+  if (isProd && !expectedSecret) {
+    return fail(
+      c,
+      'WEBHOOK_UNCONFIGURED',
+      'Telegram webhook secret is not configured in production',
+      503,
+    );
+  }
   const secretHeader = c.req.header('X-Telegram-Bot-Api-Secret-Token');
-  if (!verifyTelegramWebhookSecret(secretHeader, c.env.TELEGRAM_WEBHOOK_SECRET)) {
+  if (!verifyTelegramWebhookSecret(secretHeader, expectedSecret, { requireSecret: isProd })) {
     return fail(c, 'INVALID_WEBHOOK_SECRET', 'Invalid Telegram webhook secret token', 401);
   }
 
@@ -138,8 +148,11 @@ channelsRoutes.post('/telegram/webhook', async (c) => {
       return ok(c, { handled: true, alreadyDecided: true });
     }
 
-    // Must be assigned approver or org admin
-    if (step.approverId !== sub.userId && membership.role !== 'admin') {
+    // Must be assigned approver or org admin; vendors can never execute internal approvals
+    if (
+      membership.role === 'vendor' ||
+      (step.approverId !== sub.userId && membership.role !== 'admin')
+    ) {
       await answerTelegramCallback(c.env, callbackId, 'Not authorized for this approval step.');
       return ok(c, { handled: false, reason: 'forbidden' });
     }
@@ -175,7 +188,7 @@ channelsRoutes.post('/telegram/webhook', async (c) => {
         return ok(c, { handled: true, blockedSelfApproval: true });
       }
 
-      await db
+      const updatedSteps = await db
         .update(schema.approvalSteps)
         .set({
           status: decision,
@@ -183,7 +196,19 @@ channelsRoutes.post('/telegram/webhook', async (c) => {
           channel: 'telegram',
           comment: `Decision via Telegram bot by ${userRow.name}`,
         })
-        .where(eq(schema.approvalSteps.id, step.id));
+        .where(
+          and(
+            eq(schema.approvalSteps.id, step.id),
+            eq(schema.approvalSteps.orgId, sub.orgId),
+            eq(schema.approvalSteps.status, 'pending'),
+          ),
+        )
+        .returning({ id: schema.approvalSteps.id });
+
+      if (updatedSteps.length === 0) {
+        await answerTelegramCallback(c.env, callbackId, 'Already decided.');
+        return ok(c, { handled: true, alreadyDecided: true });
+      }
 
       const remainingPending = await db
         .select({ id: schema.approvalSteps.id })
@@ -291,7 +316,7 @@ channelsRoutes.post('/telegram/webhook', async (c) => {
       }
     }
 
-    await db
+    const updatedGenericSteps = await db
       .update(schema.approvalSteps)
       .set({
         status: decision,
@@ -299,7 +324,19 @@ channelsRoutes.post('/telegram/webhook', async (c) => {
         channel: 'telegram',
         comment: `Decision via Telegram bot by ${userRow.name}`,
       })
-      .where(eq(schema.approvalSteps.id, step.id));
+      .where(
+        and(
+          eq(schema.approvalSteps.id, step.id),
+          eq(schema.approvalSteps.orgId, sub.orgId),
+          eq(schema.approvalSteps.status, 'pending'),
+        ),
+      )
+      .returning({ id: schema.approvalSteps.id });
+
+    if (updatedGenericSteps.length === 0) {
+      await answerTelegramCallback(c.env, callbackId, 'Already decided.');
+      return ok(c, { handled: true, alreadyDecided: true });
+    }
 
     await logAudit(c.env.DB, {
       orgId: sub.orgId,
@@ -367,7 +404,30 @@ channelsRoutes.post('/telegram/webhook', async (c) => {
       return ok(c, { handled: true, action: 'link_invalid' });
     }
 
-    await db
+    // Reject if this Telegram chat is already verified for a different user
+    const existingChatOwner = await db
+      .select({ id: schema.telegramSubscriptions.id, userId: schema.telegramSubscriptions.userId })
+      .from(schema.telegramSubscriptions)
+      .where(
+        and(
+          eq(schema.telegramSubscriptions.chatId, chatId),
+          eq(schema.telegramSubscriptions.isVerified, true),
+          ne(schema.telegramSubscriptions.userId, sub.userId),
+        ),
+      )
+      .get();
+
+    if (existingChatOwner) {
+      await sendTelegramMessage(
+        c.env,
+        chatId,
+        '⚠️ This Telegram chat is already linked to another ProcureFlow AI account.',
+      );
+      return ok(c, { handled: true, action: 'chat_already_linked' });
+    }
+
+    // Atomically consume the single-use link code
+    const consumed = await db
       .update(schema.telegramSubscriptions)
       .set({
         chatId,
@@ -376,7 +436,23 @@ channelsRoutes.post('/telegram/webhook', async (c) => {
         linkCode: null,
         linkCodeExpiresAt: null,
       })
-      .where(eq(schema.telegramSubscriptions.id, sub.id));
+      .where(
+        and(
+          eq(schema.telegramSubscriptions.id, sub.id),
+          eq(schema.telegramSubscriptions.linkCode, code),
+          gt(schema.telegramSubscriptions.linkCodeExpiresAt, nowStr),
+        ),
+      )
+      .returning({ id: schema.telegramSubscriptions.id });
+
+    if (consumed.length === 0) {
+      await sendTelegramMessage(
+        c.env,
+        chatId,
+        '❌ Invalid or expired link code. Please generate a fresh code in ProcureFlow AI.',
+      );
+      return ok(c, { handled: true, action: 'link_invalid' });
+    }
 
     await db
       .update(schema.users)
@@ -384,12 +460,23 @@ channelsRoutes.post('/telegram/webhook', async (c) => {
       .where(eq(schema.users.id, sub.userId));
 
     const userRow = await db.select().from(schema.users).where(eq(schema.users.id, sub.userId)).get();
+    const linkedMembership = await db
+      .select({ role: schema.orgMemberships.role })
+      .from(schema.orgMemberships)
+      .where(
+        and(
+          eq(schema.orgMemberships.orgId, sub.orgId),
+          eq(schema.orgMemberships.userId, sub.userId),
+          eq(schema.orgMemberships.status, 'active'),
+        ),
+      )
+      .get();
 
     await logAudit(c.env.DB, {
       orgId: sub.orgId,
       actorId: sub.userId,
       actorName: userRow?.name ?? 'User',
-      actorRole: 'user',
+      actorRole: linkedMembership?.role ?? 'member',
       entityType: 'telegram_subscription',
       entityId: sub.id,
       action: AUDIT_ACTIONS.TELEGRAM_LINKED,
@@ -450,7 +537,12 @@ channelsRoutes.post('/telegram/webhook', async (c) => {
         const pr = await db
           .select()
           .from(schema.purchaseRequests)
-          .where(eq(schema.purchaseRequests.id, step.entityId))
+          .where(
+            and(
+              eq(schema.purchaseRequests.id, step.entityId),
+              eq(schema.purchaseRequests.orgId, sub.orgId),
+            ),
+          )
           .get();
         if (pr) {
           summaryLine = `<b>${escapeTelegramHtml(pr.prNumber)}</b>: ${escapeTelegramHtml(pr.title)}\nAmount: <b>${formatINR(pr.estimatedTotalPaise)}</b> · Priority: ${pr.priority.toUpperCase()}`;
@@ -560,7 +652,13 @@ channelsRoutes.post('/notifications/:id/read', async (c) => {
     await db
       .update(schema.notifications)
       .set({ readAt })
-      .where(eq(schema.notifications.id, id));
+      .where(
+        and(
+          eq(schema.notifications.id, id),
+          eq(schema.notifications.orgId, tenant.orgId),
+          eq(schema.notifications.userId, user.id),
+        ),
+      );
   }
 
   return ok(c, { id, readAt });
@@ -607,12 +705,14 @@ channelsRoutes.get('/telegram/status', async (c) => {
   const botConfigured = Boolean(
     c.env.TELEGRAM_BOT_TOKEN && !c.env.TELEGRAM_BOT_TOKEN.includes('your-telegram-bot-token'),
   );
+  const webhookSecretConfigured = Boolean(c.env.TELEGRAM_WEBHOOK_SECRET?.trim());
   const hasActiveCode = Boolean(
     sub?.linkCode && sub.linkCodeExpiresAt && sub.linkCodeExpiresAt > nowIso(),
   );
 
   return ok(c, {
     botConfigured,
+    webhookSecretConfigured,
     isLinked: Boolean(sub?.isVerified && sub.chatId),
     username: sub?.username ?? null,
     chatIdMasked: sub?.chatId ? `***${sub.chatId.slice(-4)}` : null,
@@ -757,7 +857,10 @@ channelsRoutes.post('/telegram/test', async (c) => {
 // --- Voice & Text Quick Purchase Request Parser ---
 // NEVER auto-submits! Always returns structured payload for human confirmation.
 
-channelsRoutes.post('/quick-request/parse', async (c) => {
+channelsRoutes.post(
+  '/quick-request/parse',
+  requireRoles('admin', 'employee', 'manager', 'finance', 'warehouse'),
+  async (c) => {
   const body = await c.req.json().catch(() => null);
   const parsed = quickRequestParseSchema.safeParse(body);
   if (!parsed.success) {
@@ -817,13 +920,15 @@ channelsRoutes.post('/quick-request/parse', async (c) => {
   });
 });
 
-// --- Cron Status & Manual Sweep Trigger (Admin only) ---
+// --- Cron Status & Manual Sweep Trigger (Admin only, strictly org-scoped) ---
 
 channelsRoutes.get('/cron/runs', requireRoles('admin'), async (c) => {
+  const tenant = c.get('tenant')!;
   const db = getDb(c.env.DB);
   const rows = await db
     .select()
     .from(schema.cronRuns)
+    .where(eq(schema.cronRuns.jobName, `org_sweep:${tenant.orgId}`))
     .orderBy(desc(schema.cronRuns.startedAt))
     .limit(20)
     .all();
@@ -849,6 +954,7 @@ channelsRoutes.get('/cron/runs', requireRoles('admin'), async (c) => {
 });
 
 channelsRoutes.post('/cron/run-now', requireRoles('admin'), async (c) => {
-  const summary = await runScheduledTasks(c.env);
+  const tenant = c.get('tenant')!;
+  const summary = await runScheduledTasks(c.env, { orgId: tenant.orgId });
   return ok(c, summary);
 });

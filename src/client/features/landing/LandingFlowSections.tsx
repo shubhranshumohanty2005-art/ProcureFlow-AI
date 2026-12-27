@@ -155,12 +155,12 @@ const FEATURE_PILLARS = [
   },
 ];
 
-const SAMPLE_EXTRACTED_FIELDS = [
-  { field: 'Invoice Number', value: 'INV-2026-0418', confidence: '99%', flagged: false },
-  { field: 'Vendor', value: 'TechCore Supplies Pvt. Ltd.', confidence: '97%', flagged: false },
-  { field: 'PO Reference', value: 'PO-2026-0094', confidence: '96%', flagged: false },
-  { field: 'GSTIN', value: '29AABCT1332L1Z5', confidence: '94%', flagged: false },
-  { field: 'Bank Account', value: '••••••8841 (changed)', confidence: '92%', flagged: true },
+const ILLUSTRATIVE_EXTRACTED_FIELDS = [
+  { field: 'Invoice Number', value: 'INV-YYYY-XXXX', statusLabel: 'High conf.', flagged: false },
+  { field: 'Vendor Name', value: 'Supplier Legal Name', statusLabel: 'Verified', flagged: false },
+  { field: 'PO Reference', value: 'PO-YYYY-XXXX', statusLabel: 'Linked', flagged: false },
+  { field: 'GSTIN', value: 'XXAAAAA0000A1Z5', statusLabel: 'Format OK', flagged: false },
+  { field: 'Bank Account', value: 'Differs from vendor record', statusLabel: 'Review', flagged: true },
 ];
 
 export default function LandingFlowSections() {
@@ -336,7 +336,7 @@ export default function LandingFlowSections() {
                   <Sparkles className="h-3 w-3" />
                   AI in action
                 </Badge>
-                <Badge variant="outline">Demo data</Badge>
+                <Badge variant="outline">Illustrative example</Badge>
               </div>
               <h2 className="text-3xl font-semibold tracking-tight text-foreground">
                 AI reads the invoice. Deterministic math catches the mismatch.
@@ -378,11 +378,11 @@ export default function LandingFlowSections() {
                 <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-surface-muted/60 px-5 py-3">
                   <div className="flex items-center gap-2 text-xs font-medium text-foreground">
                     <Receipt className="h-4 w-4 text-[#4F46E5]" />
-                    <span>Sample Invoice Review · INV-2026-0418</span>
+                    <span>Example Invoice Review · 3-Way Match</span>
                   </div>
                   <div className="flex items-center gap-2">
                     <Badge variant="outline" className="text-[10px]">
-                      Demo data
+                      Illustrative example
                     </Badge>
                     <Badge variant="danger">Flagged · Mismatch</Badge>
                   </div>
@@ -395,7 +395,7 @@ export default function LandingFlowSections() {
                       Extracted fields (Zod-validated)
                     </p>
                     <div className="space-y-2">
-                      {SAMPLE_EXTRACTED_FIELDS.map((row) => (
+                      {ILLUSTRATIVE_EXTRACTED_FIELDS.map((row) => (
                         <div
                           key={row.field}
                           className={`flex items-center justify-between rounded-lg border px-3 py-2 text-xs ${
@@ -409,7 +409,7 @@ export default function LandingFlowSections() {
                             <p className="font-medium text-foreground">{row.value}</p>
                           </div>
                           <Badge variant={row.flagged ? 'danger' : 'success'}>
-                            {row.confidence}
+                            {row.statusLabel}
                           </Badge>
                         </div>
                       ))}
@@ -423,53 +423,53 @@ export default function LandingFlowSections() {
                     </p>
                     <div className="rounded-xl border border-border bg-surface-muted/30 p-3.5 text-xs space-y-2.5">
                       <div className="flex items-center justify-between">
-                        <span className="text-muted">Item</span>
-                        <span className="font-medium text-foreground">Dell Latitude 5440</span>
+                        <span className="text-muted">Line Item</span>
+                        <span className="font-medium text-foreground">Example Hardware Item</span>
                       </div>
                       <div className="grid grid-cols-3 gap-2 text-center">
                         <div className="rounded-lg bg-surface p-2 border border-border">
                           <p className="text-[10px] text-muted">PO Qty</p>
-                          <p className="font-semibold tabular-nums">5</p>
+                          <p className="font-semibold text-[11px]">Ordered</p>
                         </div>
                         <div className="rounded-lg bg-surface p-2 border border-border">
-                          <p className="text-[10px] text-muted">GRN Accepted</p>
-                          <p className="font-semibold tabular-nums text-emerald-600 dark:text-emerald-400">
-                            4
+                          <p className="text-[10px] text-muted">GRN Qty</p>
+                          <p className="font-semibold text-[11px] text-emerald-600 dark:text-emerald-400">
+                            Accepted
                           </p>
                         </div>
                         <div className="rounded-lg bg-rose-50 p-2 border border-rose-200 dark:bg-rose-950/40 dark:border-rose-900/60">
-                          <p className="text-[10px] text-rose-700 dark:text-rose-300">Billed</p>
-                          <p className="font-semibold tabular-nums text-rose-700 dark:text-rose-300">
-                            5
+                          <p className="text-[10px] text-rose-700 dark:text-rose-300">Invoice</p>
+                          <p className="font-semibold text-[11px] text-rose-700 dark:text-rose-300">
+                            Billed
                           </p>
                         </div>
                       </div>
                       <div className="flex items-center justify-between border-t border-border pt-2">
                         <span className="text-muted">PO Total (incl. GST)</span>
-                        <span className="font-medium tabular-nums">₹3,83,500</span>
+                        <span className="font-medium text-muted">From issued PO</span>
                       </div>
                       <div className="flex items-center justify-between">
                         <span className="text-muted">Invoice Total</span>
-                        <span className="font-semibold tabular-nums text-rose-600 dark:text-rose-400">
-                          ₹3,98,250
+                        <span className="font-semibold text-rose-600 dark:text-rose-400">
+                          Extracted total
                         </span>
                       </div>
                       <div className="flex items-center justify-between rounded-lg bg-amber-50 px-2.5 py-1.5 text-amber-800 dark:bg-amber-950/40 dark:text-amber-300">
-                        <span className="font-medium">Variance</span>
-                        <span className="font-semibold tabular-nums">+₹14,750</span>
+                        <span className="font-medium">Variance Check</span>
+                        <span className="font-semibold">Flagged if &gt; tolerance</span>
                       </div>
                     </div>
 
                     <div className="rounded-xl border border-rose-200 bg-rose-50/70 p-3 text-xs text-rose-800 dark:border-rose-900/60 dark:bg-rose-950/30 dark:text-rose-300 space-y-1">
                       <p className="font-semibold flex items-center gap-1.5">
                         <AlertTriangle className="h-3.5 w-3.5" />
-                        2 checks require finance review
+                        Automated checks requiring finance review
                       </p>
                       <p className="text-[11px] opacity-90">
-                        • Quantity mismatch: billed 5 units, warehouse accepted 4 (1 damaged).
+                        • Quantity mismatch when billed units exceed warehouse accepted quantity.
                       </p>
                       <p className="text-[11px] opacity-90">
-                        • Bank account differs from verified vendor record.
+                        • Bank account differs from verified vendor master record.
                       </p>
                     </div>
                   </div>
