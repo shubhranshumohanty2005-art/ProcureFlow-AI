@@ -185,7 +185,7 @@ export function AppLayout() {
   );
 
   return (
-    <div className="relative flex h-screen w-full overflow-hidden bg-background dark:bg-transparent">
+    <div data-workspace="app" className="relative flex h-screen w-full overflow-hidden bg-background dark:bg-transparent">
       {theme === 'dark' && <FlowFieldBackdrop />}
 
       {/* Desktop sidebar: ThreeUI Liquid Glass dock in dark mode, classic sidebar in light mode */}

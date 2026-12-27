@@ -23,10 +23,13 @@ import { Input, Label, Textarea } from '@/components/ui/input';
 import {
   EmptyState,
   ErrorState,
-  KpiCard,
   LoadingState,
   PageHeader,
 } from '@/components/shared/DataStates';
+import {
+  DraggableWidgetGrid,
+  type WidgetItem,
+} from '@/components/ui/draggable-widget-grid';
 
 interface PortalOverview {
   vendor: {
@@ -98,6 +101,13 @@ interface QuoteItemDraft {
   unitPriceRupees: string;
   taxPct: string;
 }
+
+const VENDOR_PORTAL_KPI_ITEMS: WidgetItem[] = [
+  { id: 'vp_active_po', size: 'sm', label: 'Active Purchase Orders' },
+  { id: 'vp_open_rfq', size: 'sm', label: 'Open RFQs / PRs' },
+  { id: 'vp_quotes', size: 'sm', label: 'Submitted Quotes' },
+  { id: 'vp_awarded', size: 'sm', label: 'Total Awarded Value' },
+];
 
 export function VendorPortalPage() {
   const qc = useQueryClient();
@@ -254,37 +264,56 @@ export function VendorPortalPage() {
         }
       />
 
-      {/* KPI Strip */}
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-        <KpiCard
-          label="Active Purchase Orders"
-          value={String(data.stats.activePoCount)}
-          sublabel={`${data.stats.awaitingAcknowledgementCount} awaiting acknowledgement`}
-          icon={<ShoppingBag className="h-4 w-4" />}
-          tone={data.stats.awaitingAcknowledgementCount > 0 ? 'warning' : 'brand'}
-        />
-        <KpiCard
-          label="Open RFQs / PRs"
-          value={String(data.stats.openPrCount)}
-          sublabel="Available for quote submission"
-          icon={<ClipboardList className="h-4 w-4" />}
-          tone="brand"
-        />
-        <KpiCard
-          label="Submitted Quotes"
-          value={String(data.stats.submittedQuotesCount)}
-          sublabel="Tracked in buyer comparison"
-          icon={<Send className="h-4 w-4" />}
-          tone="default"
-        />
-        <KpiCard
-          label="Total Awarded Value"
-          value={formatINRCompact(data.stats.totalAwardedValuePaise)}
-          sublabel={`${data.stats.activeContractsCount} active contracts`}
-          icon={<FileText className="h-4 w-4" />}
-          tone="success"
-        />
-      </div>
+      {/* Draggable KPI Widget Grid */}
+      <DraggableWidgetGrid
+        storageKey="pf_widget_order_vendor_portal"
+        cellSize={240}
+        rowAspect={0.62}
+        items={VENDOR_PORTAL_KPI_ITEMS}
+        renderItem={(item: WidgetItem) => {
+          const kpiMap = {
+            vp_active_po: {
+              title: 'Active Purchase Orders',
+              value: String(data.stats.activePoCount),
+              sub: `${data.stats.awaitingAcknowledgementCount} awaiting acknowledgement`,
+              icon: <ShoppingBag className="h-3.5 w-3.5 text-muted-foreground" />,
+            },
+            vp_open_rfq: {
+              title: 'Open RFQs / PRs',
+              value: String(data.stats.openPrCount),
+              sub: 'Available for quote submission',
+              icon: <ClipboardList className="h-3.5 w-3.5 text-muted-foreground" />,
+            },
+            vp_quotes: {
+              title: 'Submitted Quotes',
+              value: String(data.stats.submittedQuotesCount),
+              sub: 'Tracked in buyer comparison',
+              icon: <Send className="h-3.5 w-3.5 text-muted-foreground" />,
+            },
+            vp_awarded: {
+              title: 'Total Awarded Value',
+              value: formatINRCompact(data.stats.totalAwardedValuePaise),
+              sub: `${data.stats.activeContractsCount} active contracts`,
+              icon: <FileText className="h-3.5 w-3.5 text-emerald-500" />,
+            },
+          } as const;
+          const kpi = kpiMap[item.id as keyof typeof kpiMap];
+          return (
+            <section className="flex h-full flex-col gap-3 p-5">
+              <header className="flex items-center justify-between gap-2">
+                <h3 className="truncate text-[11px] font-medium uppercase tracking-[0.1em] text-muted-foreground">
+                  {kpi.title}
+                </h3>
+                {kpi.icon}
+              </header>
+              <p className="text-[28px] font-normal leading-none tracking-tight tabular-nums text-card-foreground">
+                {kpi.value}
+              </p>
+              <p className="mt-auto text-xs text-muted-foreground">{kpi.sub}</p>
+            </section>
+          );
+        }}
+      />
 
       {/* Purchase Orders */}
       <Card>

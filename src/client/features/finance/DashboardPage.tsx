@@ -1,3 +1,4 @@
+import { type ReactNode } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
 import {
@@ -12,6 +13,7 @@ import {
   Plus,
   ShieldAlert,
   ShoppingCart,
+  TrendingDown,
   TrendingUp,
 } from 'lucide-react';
 import {
@@ -35,13 +37,16 @@ import { formatRelativeTime } from '@/lib/utils';
 import {
   EmptyState,
   ErrorState,
-  KpiCard,
   LoadingState,
   PageHeader,
 } from '@/components/shared/DataStates';
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import { Card, CardContent } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
+import {
+  DraggableWidgetGrid,
+  type WidgetItem,
+} from '@/components/ui/draggable-widget-grid';
 
 const PIE_COLORS = ['#4F46E5', '#10B981', '#F59E0B', '#0EA5E9', '#8B5CF6', '#F43F5E', '#64748B'];
 
@@ -50,6 +55,72 @@ function formatRupeeAxis(val: number): string {
   if (val >= 1_00_000) return `₹${(val / 1_00_000).toFixed(1)}L`;
   if (val >= 1_000) return `₹${Math.round(val / 1_000)}K`;
   return `₹${val}`;
+}
+
+type DashboardWidgetKind =
+  | 'spend_qtd'
+  | 'budget_util'
+  | 'ready_to_pay'
+  | 'pending_approvals'
+  | 'monthly_chart'
+  | 'open_pos'
+  | 'risk_status'
+  | 'category_chart'
+  | 'dept_chart'
+  | 'recent_activity'
+  | 'quick_actions';
+
+interface DashboardWidget extends WidgetItem {
+  kind: DashboardWidgetKind;
+}
+
+const DASHBOARD_WIDGETS: DashboardWidget[] = [
+  { id: 'spend_qtd', kind: 'spend_qtd', size: 'sm', label: 'Total Spend (QTD)' },
+  { id: 'budget_util', kind: 'budget_util', size: 'sm', label: 'Budget Utilization' },
+  { id: 'ready_to_pay', kind: 'ready_to_pay', size: 'sm', label: 'Ready to Pay' },
+  { id: 'pending_approvals', kind: 'pending_approvals', size: 'sm', label: 'Pending Approvals' },
+  { id: 'monthly_chart', kind: 'monthly_chart', size: 'wide', label: 'Monthly Spend vs Budget' },
+  { id: 'open_pos', kind: 'open_pos', size: 'sm', label: 'Open POs' },
+  { id: 'risk_status', kind: 'risk_status', size: 'sm', label: 'Flagged & Fraud' },
+  { id: 'category_chart', kind: 'category_chart', size: 'wide', label: 'Spend by Category' },
+  { id: 'dept_chart', kind: 'dept_chart', size: 'wide', label: 'Department Budget vs Spend' },
+  { id: 'recent_activity', kind: 'recent_activity', size: 'wide', label: 'Recent Activity' },
+  { id: 'quick_actions', kind: 'quick_actions', size: 'wide', label: 'Quick Finance Workflows' },
+];
+
+function WidgetShell({
+  title,
+  meta,
+  children,
+}: {
+  title: string;
+  meta?: ReactNode;
+  children: ReactNode;
+}) {
+  return (
+    <section className="@container flex h-full flex-col gap-3 p-4 sm:p-5">
+      <header className="flex items-center justify-between gap-2 leading-none">
+        <h3 className="truncate text-[11px] font-medium uppercase tracking-[0.1em] text-muted-foreground">
+          {title}
+        </h3>
+        {meta && <span className="shrink-0 text-xs text-muted-foreground">{meta}</span>}
+      </header>
+      <div className="flex min-h-0 flex-1 flex-col">{children}</div>
+    </section>
+  );
+}
+
+function StatusDot({ tone }: { tone: 'ok' | 'warn' | 'err' }) {
+  const color =
+    tone === 'err' ? 'bg-rose-500' : tone === 'warn' ? 'bg-amber-500' : 'bg-emerald-500';
+  return (
+    <span aria-hidden="true" className="relative inline-flex size-2 shrink-0">
+      <span
+        className={`absolute inset-0 animate-ping rounded-full opacity-50 motion-reduce:hidden ${color}`}
+      />
+      <span className={`relative size-2 rounded-full ${color}`} />
+    </span>
+  );
 }
 
 export function DashboardPage() {
@@ -113,11 +184,352 @@ export function DashboardPage() {
     deptChartData.length === 0 &&
     categoryChartData.length === 0;
 
+  const renderWidget = (widget: DashboardWidget): ReactNode => {
+    switch (widget.kind) {
+      case 'spend_qtd':
+        return (
+          <WidgetShell
+            title="Total Spend (QTD)"
+            meta={<IndianRupee className="h-3.5 w-3.5 text-muted-foreground" />}
+          >
+            <p className="text-[28px] font-normal leading-none tracking-tight tabular-nums text-card-foreground @[240px]:text-[32px]">
+              {formatINRCompact(data.totalSpendPaise)}
+            </p>
+            <div className="mt-auto flex items-center gap-2 pt-3 text-xs text-muted-foreground">
+              <span
+                className={`inline-flex items-center gap-0.5 font-medium tabular-nums ${
+                  data.spendDeltaPct >= 0
+                    ? 'text-emerald-600 dark:text-emerald-400'
+                    : 'text-rose-600 dark:text-rose-400'
+                }`}
+              >
+                {data.spendDeltaPct >= 0 ? (
+                  <TrendingUp className="h-3.5 w-3.5" />
+                ) : (
+                  <TrendingDown className="h-3.5 w-3.5" />
+                )}
+                {data.spendDeltaPct > 0 ? `+${data.spendDeltaPct}%` : `${data.spendDeltaPct}%`}
+              </span>
+              <span>vs prior month pace</span>
+            </div>
+          </WidgetShell>
+        );
+
+      case 'budget_util': {
+        const pct = Math.min(100, Math.max(0, data.budgetUtilizationPct));
+        return (
+          <WidgetShell
+            title="Budget Utilization"
+            meta={<Percent className="h-3.5 w-3.5 text-muted-foreground" />}
+          >
+            <p className="text-[28px] font-normal leading-none tracking-tight tabular-nums text-card-foreground @[240px]:text-[32px]">
+              {data.budgetUtilizationPct}%
+            </p>
+            <div className="mt-auto space-y-2 pt-3">
+              <div className="h-2 w-full overflow-hidden rounded-full bg-foreground/[0.08]">
+                <div
+                  className={`h-full rounded-full transition-[width] duration-700 motion-reduce:transition-none ${
+                    pct >= 85 ? 'bg-amber-500' : 'bg-[#4F46E5]'
+                  }`}
+                  style={{ width: `${pct}%` }}
+                />
+              </div>
+              <p className="text-xs text-muted-foreground">Spent + committed</p>
+            </div>
+          </WidgetShell>
+        );
+      }
+
+      case 'ready_to_pay':
+        return (
+          <WidgetShell
+            title="Ready to Pay"
+            meta={<TrendingUp className="h-3.5 w-3.5 text-emerald-500" />}
+          >
+            <p className="text-[28px] font-normal leading-none tracking-tight tabular-nums text-card-foreground @[240px]:text-[32px]">
+              {formatINRCompact(data.readyToPayPaise)}
+            </p>
+            <div className="mt-auto flex items-center gap-2 pt-3 text-xs text-muted-foreground">
+              <StatusDot tone="ok" />
+              <span>Approved &amp; scheduled</span>
+            </div>
+          </WidgetShell>
+        );
+
+      case 'pending_approvals':
+        return (
+          <WidgetShell
+            title="Pending Approvals"
+            meta={<CheckSquare className="h-3.5 w-3.5 text-muted-foreground" />}
+          >
+            <p className="text-[28px] font-normal leading-none tracking-tight tabular-nums text-card-foreground @[240px]:text-[32px]">
+              {String(data.pendingApprovalCount)}
+            </p>
+            <div className="mt-auto flex items-center justify-between gap-2 pt-3 text-xs text-muted-foreground">
+              <span className="truncate">{data.openPrCount} open PRs total</span>
+              <Link
+                to="/approvals"
+                className="font-medium text-[#4F46E5] hover:underline dark:text-indigo-400"
+              >
+                Review
+              </Link>
+            </div>
+          </WidgetShell>
+        );
+
+      case 'open_pos':
+        return (
+          <WidgetShell
+            title="Open POs"
+            meta={<ShoppingCart className="h-3.5 w-3.5 text-muted-foreground" />}
+          >
+            <p className="text-[28px] font-normal leading-none tracking-tight tabular-nums text-card-foreground @[240px]:text-[32px]">
+              {String(data.openPoCount)}
+            </p>
+            <div className="mt-auto flex items-center justify-between gap-2 pt-3 text-xs text-muted-foreground">
+              <span>Active orders</span>
+              <Link
+                to="/purchase-orders"
+                className="font-medium text-[#4F46E5] hover:underline dark:text-indigo-400"
+              >
+                View
+              </Link>
+            </div>
+          </WidgetShell>
+        );
+
+      case 'risk_status': {
+        const hasRisk = data.fraudAlertsOpen > 0 || data.flaggedInvoiceCount > 0;
+        return (
+          <WidgetShell
+            title="Flagged & Fraud"
+            meta={<ShieldAlert className={`h-3.5 w-3.5 ${hasRisk ? 'text-rose-500' : 'text-emerald-500'}`} />}
+          >
+            <p className="text-[28px] font-normal leading-none tracking-tight tabular-nums text-card-foreground @[240px]:text-[32px]">
+              {String(data.flaggedInvoiceCount)}
+            </p>
+            <div className="mt-auto flex items-center justify-between gap-2 pt-3 text-xs">
+              <span className="flex min-w-0 items-center gap-2 text-muted-foreground">
+                <StatusDot tone={hasRisk ? 'err' : 'ok'} />
+                <span className="truncate">
+                  {hasRisk ? `${data.fraudAlertsOpen} open alerts` : 'All clear'}
+                </span>
+              </span>
+              <Link
+                to="/fraud"
+                className="shrink-0 font-medium text-[#4F46E5] hover:underline dark:text-indigo-400"
+              >
+                Open
+              </Link>
+            </div>
+          </WidgetShell>
+        );
+      }
+
+      case 'monthly_chart':
+        return (
+          <WidgetShell
+            title="Monthly Spend vs Budget"
+            meta={<Badge variant="outline" className="tabular-nums">INR</Badge>}
+          >
+            {!hasMonthlyActivity ? (
+              <div className="flex flex-1 items-center justify-center text-xs text-muted-foreground">
+                Spend trend appears once invoices or budgets are recorded.
+              </div>
+            ) : (
+              <div className="min-h-[140px] flex-1">
+                <ResponsiveContainer width="100%" height="100%">
+                  <AreaChart data={monthlyChartData} margin={{ top: 6, right: 8, left: 0, bottom: 0 }}>
+                    <defs>
+                      <linearGradient id="pfSpendGrad" x1="0" y1="0" x2="0" y2="1">
+                        <stop offset="5%" stopColor="#4F46E5" stopOpacity={0.3} />
+                        <stop offset="95%" stopColor="#4F46E5" stopOpacity={0.02} />
+                      </linearGradient>
+                    </defs>
+                    <CartesianGrid strokeDasharray="3 3" stroke="currentColor" className="text-border" opacity={0.45} />
+                    <XAxis dataKey="month" tick={{ fontSize: 11 }} stroke="#94a3b8" tickLine={false} axisLine={false} />
+                    <YAxis tickFormatter={formatRupeeAxis} tick={{ fontSize: 11 }} stroke="#94a3b8" tickLine={false} axisLine={false} width={56} />
+                    <Tooltip
+                      formatter={(value: number, name: string) => [
+                        formatINR(value * 100, { decimals: false }),
+                        name === 'spend' ? 'Actual Spend' : 'Monthly Budget',
+                      ]}
+                      contentStyle={{
+                        backgroundColor: 'var(--surface)',
+                        border: '1px solid var(--border)',
+                        borderRadius: '12px',
+                        fontSize: '12px',
+                      }}
+                    />
+                    <Area type="monotone" dataKey="budget" stroke="#94a3b8" strokeWidth={1.75} strokeDasharray="5 5" fill="transparent" name="budget" />
+                    <Area type="monotone" dataKey="spend" stroke="#4F46E5" strokeWidth={2.25} fill="url(#pfSpendGrad)" name="spend" />
+                  </AreaChart>
+                </ResponsiveContainer>
+              </div>
+            )}
+          </WidgetShell>
+        );
+
+      case 'category_chart':
+        return (
+          <WidgetShell title="Spend by Category" meta="Approved & settled">
+            {categoryChartData.length === 0 ? (
+              <div className="flex flex-1 items-center justify-center text-xs text-muted-foreground">
+                No categorized invoice spend yet.
+              </div>
+            ) : (
+              <div className="grid flex-1 grid-cols-1 items-center gap-3 @[380px]:grid-cols-[135px_minmax(0,1fr)]">
+                <div className="h-[135px]">
+                  <ResponsiveContainer width="100%" height="100%">
+                    <PieChart>
+                      <Pie
+                        data={categoryChartData}
+                        dataKey="value"
+                        nameKey="name"
+                        cx="50%"
+                        cy="50%"
+                        innerRadius={38}
+                        outerRadius={60}
+                        paddingAngle={2}
+                      >
+                        {categoryChartData.map((entry, idx) => (
+                          <Cell key={entry.name} fill={PIE_COLORS[idx % PIE_COLORS.length]} />
+                        ))}
+                      </Pie>
+                      <Tooltip
+                        formatter={(value: number) => formatINR(value * 100, { decimals: false })}
+                        contentStyle={{
+                          backgroundColor: 'var(--surface)',
+                          border: '1px solid var(--border)',
+                          borderRadius: '12px',
+                          fontSize: '12px',
+                        }}
+                      />
+                    </PieChart>
+                  </ResponsiveContainer>
+                </div>
+                <dl className="space-y-1.5 text-xs">
+                  {categoryChartData.slice(0, 4).map((cat, idx) => {
+                    const pct = totalCategoryPaise > 0 ? Math.round((cat.paise / totalCategoryPaise) * 100) : 0;
+                    return (
+                      <div key={cat.name} className="flex items-center gap-2">
+                        <dt className="flex min-w-0 items-center gap-1.5 truncate text-card-foreground">
+                          <span
+                            className="h-2 w-2 shrink-0 rounded-full"
+                            style={{ backgroundColor: PIE_COLORS[idx % PIE_COLORS.length] }}
+                          />
+                          <span className="truncate">{cat.name}</span>
+                        </dt>
+                        <dd className="ml-auto shrink-0 tabular-nums text-muted-foreground">
+                          {pct}% · {formatINRCompact(cat.paise)}
+                        </dd>
+                      </div>
+                    );
+                  })}
+                </dl>
+              </div>
+            )}
+          </WidgetShell>
+        );
+
+      case 'dept_chart':
+        return (
+          <WidgetShell
+            title="Department Budget vs Spend"
+            meta={
+              <Link to="/forecasting" className="inline-flex items-center gap-1 text-xs font-medium text-[#4F46E5] hover:underline dark:text-indigo-400">
+                Forecast <ArrowRight className="h-3 w-3" />
+              </Link>
+            }
+          >
+            {deptChartData.length === 0 ? (
+              <div className="flex flex-1 items-center justify-center text-xs text-muted-foreground">
+                No department budgets configured yet.
+              </div>
+            ) : (
+              <div className="min-h-[140px] flex-1">
+                <ResponsiveContainer width="100%" height="100%">
+                  <BarChart data={deptChartData} margin={{ top: 6, right: 8, left: 0, bottom: 0 }}>
+                    <CartesianGrid strokeDasharray="3 3" stroke="currentColor" className="text-border" opacity={0.45} />
+                    <XAxis dataKey="department" tick={{ fontSize: 11 }} stroke="#94a3b8" tickLine={false} axisLine={false} />
+                    <YAxis tickFormatter={formatRupeeAxis} tick={{ fontSize: 11 }} stroke="#94a3b8" tickLine={false} axisLine={false} width={56} />
+                    <Tooltip
+                      formatter={(value: number, name: string) => [
+                        formatINR(value * 100, { decimals: false }),
+                        name === 'allocated' ? 'Allocated' : 'Spent',
+                      ]}
+                      contentStyle={{
+                        backgroundColor: 'var(--surface)',
+                        border: '1px solid var(--border)',
+                        borderRadius: '12px',
+                        fontSize: '12px',
+                      }}
+                    />
+                    <Bar dataKey="allocated" fill="#cbd5e1" radius={[5, 5, 0, 0]} maxBarSize={28} name="allocated" />
+                    <Bar dataKey="spent" fill="#4F46E5" radius={[5, 5, 0, 0]} maxBarSize={28} name="spent" />
+                  </BarChart>
+                </ResponsiveContainer>
+              </div>
+            )}
+          </WidgetShell>
+        );
+
+      case 'recent_activity':
+        return (
+          <WidgetShell
+            title="Recent Activity"
+            meta={<Activity className="h-3.5 w-3.5 text-muted-foreground" />}
+          >
+            {data.recentActivity.length === 0 ? (
+              <div className="flex flex-1 items-center justify-center text-xs text-muted-foreground">
+                No recent audit activity.
+              </div>
+            ) : (
+              <div className="space-y-2 overflow-y-auto pr-1">
+                {data.recentActivity.slice(0, 4).map((act) => (
+                  <div key={act.id} className="flex items-start gap-2 text-xs">
+                    <div className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-surface-muted/80 text-muted-foreground">
+                      {act.action.includes('fraud') ? (
+                        <AlertTriangle className="h-3 w-3 text-rose-500" />
+                      ) : act.action.includes('grn') ? (
+                        <FileWarning className="h-3 w-3 text-amber-500" />
+                      ) : (
+                        <CheckSquare className="h-3 w-3 text-indigo-500" />
+                      )}
+                    </div>
+                    <div className="min-w-0 flex-1">
+                      <p className="truncate text-card-foreground">{act.summary}</p>
+                      <p className="text-[11px] text-muted-foreground">
+                        {act.actorName} · {formatRelativeTime(act.createdAt)}
+                      </p>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </WidgetShell>
+        );
+
+      case 'quick_actions':
+        return (
+          <WidgetShell title="Quick Finance Workflows">
+            <div className="my-auto flex flex-wrap items-center gap-2">
+              <Button variant="outline" size="sm" asChild><Link to="/early-pay">Early Pay</Link></Button>
+              <Button variant="outline" size="sm" asChild><Link to="/simulator">Simulator</Link></Button>
+              <Button variant="outline" size="sm" asChild><Link to="/cash-flow">Cash Flow</Link></Button>
+              <Button variant="outline" size="sm" asChild><Link to="/carbon">Carbon</Link></Button>
+              <Button variant="outline" size="sm" asChild><Link to="/fraud">Fraud Alerts</Link></Button>
+            </div>
+          </WidgetShell>
+        );
+    }
+  };
+
   return (
-    <div className="space-y-6">
+    <div className="space-y-5">
       <PageHeader
         title="Spending Dashboard"
-        description="Real-time spend telemetry, department budgets, and risk signals — all computed in integer paise."
+        description="Real-time spend telemetry, department budgets, and risk signals — drag any widget to customize."
         actions={
           <>
             <Button variant="outline" size="sm" asChild>
@@ -136,59 +548,12 @@ export function DashboardPage() {
         }
       />
 
-      {/* 6 Crisp KPI Cards */}
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6">
-        <KpiCard
-          label="Total Spend (QTD)"
-          value={formatINRCompact(data.totalSpendPaise)}
-          delta={data.spendDeltaPct}
-          sublabel="vs prior month pace"
-          icon={<IndianRupee className="h-4 w-4" />}
-          tone="brand"
-        />
-        <KpiCard
-          label="Budget Utilization"
-          value={`${data.budgetUtilizationPct}%`}
-          sublabel="Spent + committed"
-          icon={<Percent className="h-4 w-4" />}
-          tone={data.budgetUtilizationPct >= 85 ? 'warning' : 'success'}
-        />
-        <KpiCard
-          label="Ready to Pay"
-          value={formatINRCompact(data.readyToPayPaise)}
-          sublabel="Approved & scheduled"
-          icon={<TrendingUp className="h-4 w-4" />}
-          tone="success"
-        />
-        <KpiCard
-          label="Pending Approvals"
-          value={String(data.pendingApprovalCount)}
-          sublabel={`${data.openPrCount} open PRs total`}
-          icon={<CheckSquare className="h-4 w-4" />}
-          tone={data.pendingApprovalCount > 0 ? 'warning' : 'default'}
-        />
-        <KpiCard
-          label="Open POs"
-          value={String(data.openPoCount)}
-          sublabel="Active orders"
-          icon={<ShoppingCart className="h-4 w-4" />}
-        />
-        <KpiCard
-          label="Flagged & Fraud"
-          value={String(data.flaggedInvoiceCount)}
-          sublabel={`${data.fraudAlertsOpen} open fraud alerts`}
-          icon={<ShieldAlert className="h-4 w-4" />}
-          tone={data.fraudAlertsOpen > 0 || data.flaggedInvoiceCount > 0 ? 'danger' : 'success'}
-        />
-      </div>
-
-      {/* Empty Org Onboarding Banner */}
       {isEmptyOrg && (
         <Card className="border-dashed border-indigo-200 dark:border-indigo-900/60">
           <CardContent className="flex flex-col gap-3 p-5 sm:flex-row sm:items-center sm:justify-between">
             <div>
               <h2 className="text-sm font-semibold text-foreground">Your dashboard is ready for real data</h2>
-              <p className="mt-0.5 text-xs text-muted">
+              <p className="mt-0.5 text-xs text-muted-foreground">
                 No spend, purchase requests, budgets, or invoices have been recorded for this organization yet.
               </p>
             </div>
@@ -207,223 +572,29 @@ export function DashboardPage() {
         </Card>
       )}
 
-      {/* Primary Charts Row */}
-      <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
-        <Card className="lg:col-span-2">
-          <CardHeader className="flex flex-row items-center justify-between space-y-0">
-            <div>
-              <CardTitle>Monthly Spend vs Budget</CardTitle>
-              <CardDescription>6-month spend velocity compared to allocated monthly budget</CardDescription>
-            </div>
-            <Badge variant="outline" className="tabular-nums">INR</Badge>
-          </CardHeader>
-          <CardContent className="h-[290px] pt-2">
-            {!hasMonthlyActivity ? (
-              <EmptyState title="No monthly data yet" description="Spend trend will appear once invoices or budgets are recorded." />
-            ) : (
-              <ResponsiveContainer width="100%" height="100%">
-                <AreaChart data={monthlyChartData} margin={{ top: 8, right: 12, left: 0, bottom: 0 }}>
-                  <defs>
-                    <linearGradient id="pfSpendGrad" x1="0" y1="0" x2="0" y2="1">
-                      <stop offset="5%" stopColor="#4F46E5" stopOpacity={0.28} />
-                      <stop offset="95%" stopColor="#4F46E5" stopOpacity={0.02} />
-                    </linearGradient>
-                  </defs>
-                  <CartesianGrid strokeDasharray="3 3" stroke="currentColor" className="text-border" opacity={0.5} />
-                  <XAxis dataKey="month" tick={{ fontSize: 12 }} stroke="#94a3b8" tickLine={false} axisLine={false} />
-                  <YAxis tickFormatter={formatRupeeAxis} tick={{ fontSize: 12 }} stroke="#94a3b8" tickLine={false} axisLine={false} width={64} />
-                  <Tooltip
-                    formatter={(value: number, name: string) => [
-                      formatINR(value * 100, { decimals: false }),
-                      name === 'spend' ? 'Actual Spend' : 'Monthly Budget',
-                    ]}
-                    contentStyle={{
-                      backgroundColor: 'var(--surface)',
-                      border: '1px solid var(--border)',
-                      borderRadius: '10px',
-                      fontSize: '12px',
-                    }}
-                  />
-                  <Area
-                    type="monotone"
-                    dataKey="budget"
-                    stroke="#94a3b8"
-                    strokeWidth={2}
-                    strokeDasharray="5 5"
-                    fill="transparent"
-                    name="budget"
-                  />
-                  <Area
-                    type="monotone"
-                    dataKey="spend"
-                    stroke="#4F46E5"
-                    strokeWidth={2.5}
-                    fill="url(#pfSpendGrad)"
-                    name="spend"
-                  />
-                </AreaChart>
-              </ResponsiveContainer>
-            )}
-          </CardContent>
-        </Card>
+      <p className="text-xs text-muted-foreground">
+        <span className="[@media(pointer:coarse)]:hidden">
+          Drag and rearrange widgets to customize your dashboard layout (Alt + Arrow keys supported).
+        </span>
+        <span className="hidden [@media(pointer:coarse)]:inline">
+          Press and hold a widget, then drag to rearrange your dashboard layout.
+        </span>
+      </p>
 
-        <Card>
-          <CardHeader>
-            <CardTitle>Spend by Category</CardTitle>
-            <CardDescription>Approved, scheduled, and settled invoices</CardDescription>
-          </CardHeader>
-          <CardContent>
-            {categoryChartData.length === 0 ? (
-              <div className="py-10 text-center text-xs text-muted">No categorized invoice spend yet.</div>
-            ) : (
-              <div className="space-y-4">
-                <div className="h-[175px]">
-                  <ResponsiveContainer width="100%" height="100%">
-                    <PieChart>
-                      <Pie
-                        data={categoryChartData}
-                        dataKey="value"
-                        nameKey="name"
-                        cx="50%"
-                        cy="50%"
-                        innerRadius={52}
-                        outerRadius={78}
-                        paddingAngle={2}
-                      >
-                        {categoryChartData.map((entry, idx) => (
-                          <Cell key={entry.name} fill={PIE_COLORS[idx % PIE_COLORS.length]} />
-                        ))}
-                      </Pie>
-                      <Tooltip
-                        formatter={(value: number) => formatINR(value * 100, { decimals: false })}
-                        contentStyle={{
-                          backgroundColor: 'var(--surface)',
-                          border: '1px solid var(--border)',
-                          borderRadius: '10px',
-                          fontSize: '12px',
-                        }}
-                      />
-                    </PieChart>
-                  </ResponsiveContainer>
-                </div>
-                <div className="space-y-2">
-                  {categoryChartData.slice(0, 5).map((cat, idx) => {
-                    const pct = totalCategoryPaise > 0 ? Math.round((cat.paise / totalCategoryPaise) * 100) : 0;
-                    return (
-                      <div key={cat.name} className="flex items-center justify-between text-xs">
-                        <div className="flex items-center gap-2 min-w-0">
-                          <span
-                            className="h-2.5 w-2.5 rounded-full shrink-0"
-                            style={{ backgroundColor: PIE_COLORS[idx % PIE_COLORS.length] }}
-                          />
-                          <span className="truncate text-foreground">{cat.name}</span>
-                        </div>
-                        <div className="flex items-center gap-2 tabular-nums shrink-0">
-                          <span className="text-muted">{pct}%</span>
-                          <span className="font-medium text-foreground">{formatINRCompact(cat.paise)}</span>
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              </div>
-            )}
-          </CardContent>
-        </Card>
-      </div>
+      <DraggableWidgetGrid
+        items={DASHBOARD_WIDGETS}
+        storageKey="pf_widget_order_dashboard"
+        cellSize={265}
+        rowAspect={0.78}
+        renderItem={(item) => renderWidget(item as DashboardWidget)}
+      />
 
-      {/* Department Budget & Activity Row */}
-      <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
-        <Card className="lg:col-span-2">
-          <CardHeader className="flex flex-row items-center justify-between space-y-0">
-            <div>
-              <CardTitle>Department Budget vs Spend</CardTitle>
-              <CardDescription>Quarterly allocated budget compared with current spend</CardDescription>
-            </div>
-            <Button variant="ghost" size="sm" asChild>
-              <Link to="/forecasting">
-                Forecast <ArrowRight className="h-3.5 w-3.5" />
-              </Link>
-            </Button>
-          </CardHeader>
-          <CardContent className="h-[260px] pt-2">
-            {deptChartData.length === 0 ? (
-              <div className="py-12 text-center text-xs text-muted">No department budgets configured yet.</div>
-            ) : (
-              <ResponsiveContainer width="100%" height="100%">
-                <BarChart data={deptChartData} margin={{ top: 8, right: 12, left: 0, bottom: 0 }}>
-                  <CartesianGrid strokeDasharray="3 3" stroke="currentColor" className="text-border" opacity={0.5} />
-                  <XAxis dataKey="department" tick={{ fontSize: 12 }} stroke="#94a3b8" tickLine={false} axisLine={false} />
-                  <YAxis tickFormatter={formatRupeeAxis} tick={{ fontSize: 12 }} stroke="#94a3b8" tickLine={false} axisLine={false} width={64} />
-                  <Tooltip
-                    formatter={(value: number, name: string) => [
-                      formatINR(value * 100, { decimals: false }),
-                      name === 'allocated' ? 'Allocated' : 'Spent',
-                    ]}
-                    contentStyle={{
-                      backgroundColor: 'var(--surface)',
-                      border: '1px solid var(--border)',
-                      borderRadius: '10px',
-                      fontSize: '12px',
-                    }}
-                  />
-                  <Bar dataKey="allocated" fill="#cbd5e1" radius={[6, 6, 0, 0]} maxBarSize={36} name="allocated" />
-                  <Bar dataKey="spent" fill="#4F46E5" radius={[6, 6, 0, 0]} maxBarSize={36} name="spent" />
-                </BarChart>
-              </ResponsiveContainer>
-            )}
-          </CardContent>
-        </Card>
-
-        <Card>
-          <CardHeader className="flex flex-row items-center justify-between space-y-0">
-            <div>
-              <CardTitle>Recent Activity</CardTitle>
-              <CardDescription>Immutable audit trail events</CardDescription>
-            </div>
-            <Activity className="h-4 w-4 text-muted" />
-          </CardHeader>
-          <CardContent className="space-y-3">
-            {data.recentActivity.length === 0 ? (
-              <p className="py-8 text-center text-xs text-muted">No recent audit activity.</p>
-            ) : (
-              data.recentActivity.slice(0, 6).map((act) => (
-                <div key={act.id} className="flex items-start gap-2.5 border-b border-border/60 pb-2.5 last:border-0 last:pb-0">
-                  <div className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-surface-muted text-muted">
-                    {act.action.includes('fraud') ? (
-                      <AlertTriangle className="h-3.5 w-3.5 text-rose-500" />
-                    ) : act.action.includes('grn') ? (
-                      <FileWarning className="h-3.5 w-3.5 text-amber-500" />
-                    ) : (
-                      <CheckSquare className="h-3.5 w-3.5 text-indigo-500" />
-                    )}
-                  </div>
-                  <div className="min-w-0 flex-1">
-                    <p className="text-xs leading-snug text-foreground">{act.summary}</p>
-                    <p className="mt-0.5 text-[11px] text-muted">
-                      {act.actorName} · {formatRelativeTime(act.createdAt)}
-                    </p>
-                  </div>
-                </div>
-              ))
-            )}
-          </CardContent>
-        </Card>
-      </div>
-
-      {/* Quick Actions Strip */}
-      <Card>
-        <CardContent className="flex flex-wrap items-center justify-between gap-3 p-4">
-          <p className="text-xs font-medium text-muted">Quick Finance Workflows</p>
-          <div className="flex flex-wrap items-center gap-2">
-            <Button variant="outline" size="sm" asChild><Link to="/early-pay">Early Pay Optimizer</Link></Button>
-            <Button variant="outline" size="sm" asChild><Link to="/simulator">What-If Simulator</Link></Button>
-            <Button variant="outline" size="sm" asChild><Link to="/cash-flow">Cash Flow Calendar</Link></Button>
-            <Button variant="outline" size="sm" asChild><Link to="/carbon">Carbon Estimate</Link></Button>
-            <Button variant="outline" size="sm" asChild><Link to="/fraud">Review Fraud Alerts</Link></Button>
-          </div>
-        </CardContent>
-      </Card>
+      {isEmptyOrg && (
+        <EmptyState
+          title="Start building live metrics"
+          description="Record budgets, purchase requests, purchase orders, and invoices to populate these widgets."
+        />
+      )}
     </div>
   );
 }

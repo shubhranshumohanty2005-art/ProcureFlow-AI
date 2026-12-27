@@ -35,15 +35,17 @@ export function KpiCard({
     <Card className={cn('transition-shadow hover:shadow-sm', toneBorder)}>
       <CardContent className="p-5">
         <div className="flex items-start justify-between gap-2">
-          <p className="text-xs font-medium text-muted">{label}</p>
+          <p className="text-[11px] font-medium uppercase tracking-[0.1em] text-muted-foreground">
+            {label}
+          </p>
           {icon && (
-            <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-surface-muted text-muted">
+            <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-surface-muted/80 text-muted-foreground">
               {icon}
             </div>
           )}
         </div>
-        <div className="mt-2 flex items-baseline gap-2">
-          <span className="text-2xl font-semibold tracking-tight tabular-nums text-foreground">
+        <div className="mt-3 flex items-baseline gap-2">
+          <span className="text-[28px] font-normal leading-none tracking-tight tabular-nums text-card-foreground">
             {value}
           </span>
           {delta !== undefined && (
@@ -58,7 +60,7 @@ export function KpiCard({
             </span>
           )}
         </div>
-        {sublabel && <p className="mt-1 text-xs text-muted">{sublabel}</p>}
+        {sublabel && <p className="mt-2 text-xs text-muted-foreground">{sublabel}</p>}
       </CardContent>
     </Card>
   );
