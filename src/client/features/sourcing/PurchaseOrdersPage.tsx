@@ -136,6 +136,9 @@ export function PurchaseOrdersPage() {
       toast.success('Purchase Order issued to vendor');
       void qc.invalidateQueries({ queryKey: ['sourcing', 'purchase-orders'] });
       void qc.invalidateQueries({ queryKey: ['sourcing', 'purchase-order', selectedPoId] });
+      void qc.invalidateQueries({ queryKey: ['sourcing', 'portal'] });
+      void qc.invalidateQueries({ queryKey: ['sourcing', 'vendors'] });
+      void qc.invalidateQueries({ queryKey: ['sourcing', 'vendor'] });
     },
     onError: (err: Error) => toast.error(err.message),
   });
@@ -146,6 +149,9 @@ export function PurchaseOrdersPage() {
       toast.success('Purchase Order acknowledged');
       void qc.invalidateQueries({ queryKey: ['sourcing', 'purchase-orders'] });
       void qc.invalidateQueries({ queryKey: ['sourcing', 'purchase-order', selectedPoId] });
+      void qc.invalidateQueries({ queryKey: ['sourcing', 'portal'] });
+      void qc.invalidateQueries({ queryKey: ['sourcing', 'vendors'] });
+      void qc.invalidateQueries({ queryKey: ['sourcing', 'vendor'] });
     },
     onError: (err: Error) => toast.error(err.message),
   });
@@ -204,7 +210,7 @@ export function PurchaseOrdersPage() {
       <Card>
         <CardContent className="flex flex-col gap-3 p-4 lg:flex-row lg:items-center lg:justify-between">
           <div className="flex flex-wrap items-center gap-1.5">
-            {(['all', ...PO_STATUSES.slice(0, 6)] as const).map((st) => (
+            {(['all', ...PO_STATUSES] as const).map((st) => (
               <button
                 key={st}
                 type="button"
@@ -373,7 +379,7 @@ export function PurchaseOrdersPage() {
                         Potential Split Order Detected
                       </div>
                       <p className="mt-1 opacity-90">
-                        {detailQuery.data.splitAlerts[0]?.description ??
+                        {detailQuery.data.splitAlerts?.[0]?.description ??
                           `Grouped with ${detailQuery.data.splitOrderGroupId ?? 'recent POs'} to the same vendor within 7 days crossing the ₹2,00,000 approval threshold.`}
                       </p>
                     </div>

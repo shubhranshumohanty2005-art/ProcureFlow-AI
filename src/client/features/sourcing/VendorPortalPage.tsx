@@ -1,4 +1,4 @@
-import { useState, useMemo } from 'react';
+import { useState, useMemo, useEffect } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   CheckCircle2,
@@ -64,7 +64,7 @@ interface PortalOverview {
     prNumber: string;
     title: string;
     category: string;
-    estimatedTotalPaise: number;
+    estimatedTotalPaise?: number | null;
     neededByDate: string | null;
     status: string;
   }[];
@@ -77,7 +77,6 @@ interface PortalOverview {
     status: string;
     totalPaise: number;
     deliveryDays: number;
-    isRecommended: boolean;
     submittedAt: string;
   }[];
   contracts: {
@@ -114,6 +113,14 @@ export function VendorPortalPage() {
   const [items, setItems] = useState<QuoteItemDraft[]>([
     { itemName: '', quantity: '1', unitPriceRupees: '', taxPct: '18' },
   ]);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setQuoteModalPr(null);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
 
   const portalQuery = useQuery({
     queryKey: ['sourcing', 'portal', previewVendorId],
@@ -157,7 +164,7 @@ export function VendorPortalPage() {
       });
     },
     onSuccess: () => {
-      toast.success('Quote submitted! Smart ranking & price anomaly check completed.');
+      toast.success('Quote submitted successfully.');
       setQuoteModalPr(null);
       void qc.invalidateQueries({ queryKey: ['sourcing', 'portal'] });
       void qc.invalidateQueries({ queryKey: ['sourcing', 'quotes'] });
@@ -180,9 +187,8 @@ export function VendorPortalPage() {
   }, [items]);
 
   const openSubmitQuote = (pr: PortalOverview['openPrs'][number]) => {
-    const code = `QT-${Math.floor(100 + Math.random() * 899)}`;
     setQuoteForm({
-      quoteNumber: code,
+      quoteNumber: '',
       deliveryDays: '7',
       paymentTermsDays: String(portalQuery.data?.vendor?.paymentTermsDays ?? 30),
       validUntil: '',
@@ -192,7 +198,7 @@ export function VendorPortalPage() {
       {
         itemName: pr.title,
         quantity: '1',
-        unitPriceRupees: String(Math.round(pr.estimatedTotalPaise / 100)),
+        unitPriceRupees: '',
         taxPct: '18',
       },
     ]);
@@ -375,8 +381,10 @@ export function VendorPortalPage() {
                     </div>
                     <p className="mt-1 text-sm font-medium text-foreground">{pr.title}</p>
                     <p className="mt-0.5 text-xs tabular-nums text-muted">
-                      Budget est. {formatINR(pr.estimatedTotalPaise, { decimals: false })} · Needed by{' '}
-                      {formatDateIN(pr.neededByDate)}
+                      {pr.estimatedTotalPaise != null && (
+                        <>Budget est. {formatINR(pr.estimatedTotalPaise, { decimals: false })} · </>
+                      )}
+                      Needed by {formatDateIN(pr.neededByDate)}
                     </p>
                   </div>
                   <Button size="sm" onClick={() => openSubmitQuote(pr)}>
@@ -501,6 +509,7 @@ export function VendorPortalPage() {
                     required
                     value={quoteForm.quoteNumber}
                     onChange={(e) => setQuoteForm({ ...quoteForm, quoteNumber: e.target.value })}
+                    placeholder="Enter quote number"
                   />
                 </div>
                 <div className="space-y-1">

@@ -68,12 +68,7 @@ interface ExtractedPreview {
   confidence: number;
 }
 
-const SAMPLE_CONTRACT_TEXT = `Master Services Agreement - Enterprise Cloud Hosting
-Contract No: MSA-2026-077
-Effective Date: 01/05/2026
-Expiry Date: 30/04/2027
-Total Annual Value: ₹24.5 Lakhs
-This agreement shall automatically renew for successive 12-month periods unless either party provides 60 days written notice prior to renewal. Payment terms: Net 30 days. GST applicable as per law. SLA: 99.95% uptime commitment.`;
+const RENEWABLE_STATUSES = new Set(['active', 'expiring', 'expired']);
 
 export function ContractsPage() {
   const { user } = useAuth();
@@ -168,8 +163,12 @@ export function ContractsPage() {
   });
 
   const createContractMutation = useMutation({
-    mutationFn: () =>
-      api.post('/sourcing/contracts', {
+    mutationFn: () => {
+      if (form.endDate < form.startDate) {
+        throw new Error('End date must be on or after the start date');
+      }
+      const parsedNotice = form.noticePeriodDays.trim() === '' ? 30 : Number(form.noticePeriodDays);
+      return api.post('/sourcing/contracts', {
         vendorId: form.vendorId,
         title: form.title,
         contractNumber: form.contractNumber,
@@ -177,17 +176,21 @@ export function ContractsPage() {
         startDate: form.startDate,
         endDate: form.endDate,
         renewalDate: form.endDate,
-        noticePeriodDays: Number(form.noticePeriodDays) || 30,
+        noticePeriodDays: Number.isFinite(parsedNotice) ? parsedNotice : 30,
         valuePaise: rupeesToPaise(Number(form.valueRupees) || 0),
         autoRenew: form.autoRenew,
         rawText: rawText.trim().length >= 10 ? rawText.trim() : undefined,
-      }),
+      });
+    },
     onSuccess: () => {
       toast.success('Contract saved to tracker');
       setShowExtractModal(false);
       setRawText('');
       setPreview(null);
+      setUsedAi(false);
       void qc.invalidateQueries({ queryKey: ['sourcing', 'contracts'] });
+      void qc.invalidateQueries({ queryKey: ['sourcing', 'portal'] });
+      void qc.invalidateQueries({ queryKey: ['sourcing', 'vendor'] });
     },
     onError: (err: Error) => toast.error(err.message),
   });
@@ -204,6 +207,8 @@ export function ContractsPage() {
       toast.success(`Renewed ${renewTarget?.contractNumber}`);
       setRenewTarget(null);
       void qc.invalidateQueries({ queryKey: ['sourcing', 'contracts'] });
+      void qc.invalidateQueries({ queryKey: ['sourcing', 'portal'] });
+      void qc.invalidateQueries({ queryKey: ['sourcing', 'vendor'] });
     },
     onError: (err: Error) => toast.error(err.message),
   });
@@ -233,6 +238,7 @@ export function ContractsPage() {
     });
     setRawText('');
     setPreview(null);
+    setUsedAi(false);
     setShowExtractModal(true);
   };
 
@@ -405,7 +411,7 @@ export function ContractsPage() {
                       {formatINR(cnt.valuePaise, { decimals: false })}
                     </td>
                     <td className="px-4 py-3 text-right">
-                      {canManage && cnt.status !== 'terminated' ? (
+                      {canManage && RENEWABLE_STATUSES.has(cnt.status) ? (
                         <Button
                           size="sm"
                           variant={cnt.isExpiringSoon || cnt.isExpired ? 'default' : 'outline'}
@@ -458,20 +464,11 @@ export function ContractsPage() {
             >
               {/* Step 1: Paste text */}
               <div className="space-y-2">
-                <div className="flex items-center justify-between">
-                  <Label>Paste Contract Text (optional)</Label>
-                  <button
-                    type="button"
-                    onClick={() => setRawText(SAMPLE_CONTRACT_TEXT)}
-                    className="text-xs font-medium text-[#4F46E5] hover:underline cursor-pointer"
-                  >
-                    Load sample text
-                  </button>
-                </div>
+                <Label>Paste Contract Text (optional)</Label>
                 <Textarea
                   value={rawText}
                   onChange={(e) => setRawText(e.target.value)}
-                  placeholder="Paste key clauses, effective/expiry dates, annual value, notice period..."
+                  placeholder="Paste real contract text here (effective/expiry dates, contract number, annual value, notice period)..."
                   className="min-h-[110px]"
                 />
                 <div className="flex items-center justify-between gap-2">
@@ -546,7 +543,7 @@ export function ContractsPage() {
                     required
                     value={form.title}
                     onChange={(e) => setForm({ ...form, title: e.target.value })}
-                    placeholder="Enterprise Cloud Infrastructure MSA"
+                    placeholder="Enter contract title"
                   />
                 </div>
                 <div className="space-y-1">
@@ -555,7 +552,7 @@ export function ContractsPage() {
                     required
                     value={form.contractNumber}
                     onChange={(e) => setForm({ ...form, contractNumber: e.target.value })}
-                    placeholder="MSA-2026-077"
+                    placeholder="Enter contract number"
                   />
                 </div>
                 <div className="space-y-1">
@@ -566,7 +563,7 @@ export function ContractsPage() {
                     min={0}
                     value={form.valueRupees}
                     onChange={(e) => setForm({ ...form, valueRupees: e.target.value })}
-                    placeholder="2450000"
+                    placeholder="Enter value in INR"
                   />
                 </div>
                 <div className="space-y-1">
