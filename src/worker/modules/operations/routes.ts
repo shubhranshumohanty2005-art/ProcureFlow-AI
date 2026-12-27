@@ -1159,10 +1159,14 @@ operationsRoutes.post('/invoices/extract', async (c) => {
     totalPaise,
   });
 
-  // Persist raw document text to storage backend (R2 or memory)
+  // Persist raw document text to storage backend (KV or memory)
   const safeName = (fileName ?? `${invoiceNumber}.txt`).replace(/[^a-zA-Z0-9._-]/g, '_');
   const fileKey = `invoices/${tenant.orgId}/${invId}_${safeName}`;
-  await getStorage(c.env).put(fileKey, rawText, 'text/plain; charset=utf-8');
+  await getStorage(c.env)
+    .put(fileKey, rawText, 'text/plain; charset=utf-8')
+    .catch((err) => {
+      console.warn('[Invoice:storage] Could not persist invoice text:', err instanceof Error ? err.message : 'unknown');
+    });
 
   // 3-Way Match
   const matchResult = computeThreeWayMatch({
@@ -1816,14 +1820,27 @@ operationsRoutes.get('/invoices/:id/document', async (c) => {
 
   if (!inv) return fail(c, 'NOT_FOUND', 'Invoice not found', 404);
 
+  // Enforce role-based access on invoice documents
+  if (
+    tenant.role === 'vendor' &&
+    (!tenant.vendorId || inv.vendorId !== tenant.vendorId)
+  ) {
+    return fail(c, 'FORBIDDEN', 'You do not have permission to view this invoice document', 403);
+  }
+  if (!['admin', 'finance', 'manager', 'warehouse', 'vendor'].includes(tenant.role)) {
+    return fail(c, 'FORBIDDEN', 'Your role cannot download invoice documents', 403);
+  }
+
   if (inv.fileKey) {
-    const obj = await getStorage(c.env).get(inv.fileKey);
+    const obj = await getStorage(c.env).get(inv.fileKey).catch(() => null);
     if (obj) {
       return new Response(obj.body, {
         status: 200,
         headers: {
           'Content-Type': obj.contentType || inv.fileMimeType || 'text/plain; charset=utf-8',
           'Content-Disposition': `inline; filename="${(inv.fileName ?? `${inv.invoiceNumber}.txt`).replace(/"/g, '')}"`,
+          'X-Content-Type-Options': 'nosniff',
+          'Cache-Control': 'private, no-store',
         },
       });
     }

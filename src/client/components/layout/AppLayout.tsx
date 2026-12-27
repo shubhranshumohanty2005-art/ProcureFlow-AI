@@ -286,11 +286,15 @@ export function AppLayout() {
               >
                 <AlertTriangle className="h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400 mt-0.5" />
                 <div className="flex-1">
-                  <strong>Temporary file storage active:</strong> Cloudflare R2 is not enabled, so
-                  uploaded invoice/contract files are stored in temporary memory and may be lost on
-                  Worker restart. Enable R2 and set{' '}
+                  <strong>Temporary file storage active:</strong> Cloudflare KV file binding is not
+                  enabled, so uploaded invoice/contract files are stored in temporary memory and may
+                  be lost on Worker restart. Bind{' '}
                   <code className="rounded bg-amber-100 px-1 py-0.5 font-mono text-[11px] dark:bg-amber-900/60">
-                    STORAGE_BACKEND=&quot;r2&quot;
+                    FILES_KV
+                  </code>{' '}
+                  and set{' '}
+                  <code className="rounded bg-amber-100 px-1 py-0.5 font-mono text-[11px] dark:bg-amber-900/60">
+                    STORAGE_BACKEND=&quot;kv&quot;
                   </code>{' '}
                   for persistent storage.
                 </div>

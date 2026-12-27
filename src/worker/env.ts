@@ -2,7 +2,7 @@ import type { Role } from '@shared/constants.ts';
 
 export interface Env {
   DB: D1Database;
-  BUCKET: R2Bucket;
+  FILES_KV?: KVNamespace;
   AI: Ai;
 
   // Vars & Secrets
@@ -10,6 +10,7 @@ export interface Env {
   APP_URL: string;
   DEMO_MODE: string;
   STORAGE_BACKEND?: string;
+  KV_DAILY_WRITE_LIMIT?: string;
 
   // Workers AI model names in config
   AI_MODEL_PRIMARY: string;

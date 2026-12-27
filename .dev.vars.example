@@ -36,5 +36,14 @@ AI_MODEL_PRIMARY=@cf/meta/llama-3.3-70b-instruct-fp8-fast
 AI_MODEL_FAST=@cf/meta/llama-3.1-8b-instruct
 AI_MODEL_VISION=@cf/meta/llama-3.2-11b-vision-instruct
 
-# Storage backend: r2 | local
-STORAGE_BACKEND=r2
+# Storage backend: kv (persistent via FILES_KV binding) | memory (local fallback)
+STORAGE_BACKEND=kv
+KV_DAILY_WRITE_LIMIT=900
+
+# Redis Cloud cache — PAUSED pending TLS confirmation!
+# Redis Cloud Free (30 MB / 30 conns) does NOT support TLS (paid-only).
+# Do NOT enable plaintext Redis credentials in production unless you explicitly accept unencrypted traffic.
+# REDIS_HOST=
+# REDIS_PORT=
+# REDIS_USERNAME=
+# REDIS_PASSWORD=

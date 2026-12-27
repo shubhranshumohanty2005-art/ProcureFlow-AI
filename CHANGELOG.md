@@ -5,6 +5,18 @@ All notable changes to ProcureFlow AI will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.1.0] - 2026-12-27
+### Added
+- **Cloudflare KV persistent file storage** (`FILES_KV` binding, `STORAGE_BACKEND="kv"`, zero R2):
+  - Added `file_objects` D1 metadata table and `migrations/0001_add_file_objects.sql`.
+  - Added private file API at `/api/files` (`POST /upload`, `GET /`, `GET /:id`, `DELETE /:id`) enforcing 5 MB max upload size, strict MIME/extension allowlist (blocking SVG/HTML/JS/executables), strict tenant `orgId` and role-based access checks on every download, and `X-Content-Type-Options: nosniff`.
+  - Added free-tier daily KV write limit guard (`KV_DAILY_WRITE_LIMIT=900` in D1) and propagation delay retry (`getWithMetadata` backoff) with clear error codes.
+  - Added unit tests in `src/worker/modules/files/files.test.ts` covering size/MIME validation, tenant isolation, role access, daily write limit errors, and propagation retry.
+
+### Security
+- Removed R2 configuration.
+- Held off enabling **Redis Cloud Free** caching because official Redis Cloud docs confirm TLS is **not available** on the free plan (paid-only); awaiting explicit confirmation before sending credentials over unencrypted TCP.
+
 ## [1.0.2] - 2026-12-26
 ### Changed
 - Replaced Brevo HTTP API completely with **Gmail SMTP** (`smtp.gmail.com:465`, implicit TLS via `cloudflare:sockets`) for all transactional emails (OTP, approval links, invites, reminders, negotiations).

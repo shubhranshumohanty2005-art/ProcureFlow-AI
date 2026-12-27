@@ -59,7 +59,7 @@
 - **Frontend:** React 19, Vite, Tailwind CSS v4, Radix UI, TanStack Query, React Router, React Hook Form, Zod, Recharts, Framer Motion, lucide-react, cmdk, sonner
 - **Backend:** Cloudflare Workers, Hono, Cron Triggers (`0 * * * *`, `0 4 * * *`) — single Worker serving API + SPA
 - **Database:** Cloudflare D1 + Drizzle ORM (35 tables, money stored as **integer paise**, formatted in **INR ₹**)
-- **Storage:** Swappable `StorageService` interface supporting Cloudflare R2 and in-memory fallback (`STORAGE_BACKEND=r2|memory`)
+- **Storage:** Swappable `StorageService` interface backed by **Cloudflare KV** (`FILES_KV` binding, 5 MB max/file, MIME/extension validation, private org+role access checks, D1 `file_objects` metadata, 900/day free-tier write guard, propagation retry) with in-memory fallback (`STORAGE_BACKEND=kv|memory`)
 - **AI:** Cloudflare Workers AI (model IDs configurable via `wrangler.jsonc`)
 - **Email & Alerts:** Gmail SMTP (`smtp.gmail.com:465` implicit TLS via `cloudflare:sockets`, 400/day global cap) + Telegram Bot API
 - **AI Safety:** Untrusted document/user text is wrapped in `<document_data>` delimiters, treated strictly as data, and validated with Zod with deterministic fallbacks. Calculations, risk scores, fraud flags, and spend chat queries are 100% deterministic.
@@ -134,7 +134,7 @@ Production deploys directly to Cloudflare Workers (no paid container hosting req
    - `SMTP_USER`, `SMTP_PASS` (Gmail address + 16-character Google App Password for all emails — OTP, approval links, invites, reminders)
    - `TELEGRAM_BOT_TOKEN`, `TELEGRAM_WEBHOOK_SECRET` (optional)
 5. Deploy with `VITE_DEMO_MODE=false npm run build && npx wrangler deploy`
-6. *(Optional R2)* Enable R2 in Cloudflare Dashboard, create bucket `procureflow-files`, uncomment `r2_buckets` in `wrangler.jsonc`, and set `STORAGE_BACKEND="r2"`.
+6. File storage is pre-bound to Cloudflare KV (`FILES_KV`, `STORAGE_BACKEND="kv"` — free tier, no R2 required).
 
 ## License
 

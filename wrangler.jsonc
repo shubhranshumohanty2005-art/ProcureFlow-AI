@@ -19,7 +19,8 @@
     "AI_MODEL_PRIMARY": "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
     "AI_MODEL_FAST": "@cf/meta/llama-3.1-8b-instruct",
     "AI_MODEL_VISION": "@cf/meta/llama-3.2-11b-vision-instruct",
-    "STORAGE_BACKEND": "memory",
+    "STORAGE_BACKEND": "kv",
+    "KV_DAILY_WRITE_LIMIT": "900",
     "SMTP_HOST": "smtp.gmail.com",
     "SMTP_PORT": "465",
     "SMTP_SECURE": "true",
@@ -34,13 +35,12 @@
       "migrations_dir": "migrations"
     }
   ],
-  // Enable R2 in Cloudflare Dashboard, create bucket `procureflow-files`, uncomment below, and set STORAGE_BACKEND="r2":
-  // "r2_buckets": [
-  //   {
-  //     "binding": "BUCKET",
-  //     "bucket_name": "procureflow-files"
-  //   }
-  // ],
+  "kv_namespaces": [
+    {
+      "binding": "FILES_KV",
+      "id": "ea7d7caaf1da4ff59ee28b553338bc2a"
+    }
+  ],
   "ai": {
     "binding": "AI"
   },

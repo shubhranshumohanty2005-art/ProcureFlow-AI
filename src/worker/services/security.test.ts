@@ -13,7 +13,6 @@ import type { Env } from '../env.ts';
 function makeEnv(overrides: Partial<Env> = {}): Env {
   return {
     DB: {} as D1Database,
-    BUCKET: {} as R2Bucket,
     AI: {} as Ai,
     ENVIRONMENT: 'production',
     APP_URL: 'https://procureflow-ai.codesentinel-app.workers.dev',

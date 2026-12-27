@@ -882,3 +882,34 @@ export const cronRuns = sqliteTable(
   },
   (t) => [index('idx_cron_started').on(t.startedAt)],
 );
+
+// ============================================================
+// 8. PRIVATE FILE STORAGE METADATA (Cloudflare KV backend)
+// ============================================================
+
+export const fileObjects = sqliteTable(
+  'file_objects',
+  {
+    id: text('id').primaryKey(),
+    orgId: text('org_id')
+      .notNull()
+      .references(() => organizations.id, { onDelete: 'cascade' }),
+    storageKey: text('storage_key').notNull().unique(),
+    backend: text('backend').notNull().default('kv'), // kv | memory
+    originalName: text('original_name').notNull(),
+    mimeType: text('mime_type').notNull(),
+    sizeBytes: integer('size_bytes').notNull(),
+    sha256: text('sha256').notNull(),
+    entityType: text('entity_type').notNull().default('general'), // invoice | contract | quote | receipt | general
+    entityId: text('entity_id'),
+    uploadedBy: text('uploaded_by').notNull(),
+    allowedRolesJson: text('allowed_roles_json')
+      .notNull()
+      .default('["admin","finance","manager"]'),
+    createdAt: text('created_at').notNull(),
+  },
+  (t) => [
+    index('idx_file_objects_org').on(t.orgId),
+    index('idx_file_objects_entity').on(t.orgId, t.entityType, t.entityId),
+  ],
+);
