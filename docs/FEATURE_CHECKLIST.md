@@ -25,7 +25,7 @@ Status legend:
 | 12 | Quotes | working | Live E2E (`verify-live-p2p.mjs`: created & selected `201`) + `sourcing.test.ts` | Verified end-to-end in live production |
 | 13 | Purchase orders | working | Live E2E (`verify-live-p2p.mjs`: `PO-2026-0201` created & issued) + `sourcing.test.ts` | Split-order detection tested (crossing ₹2L within 7 days) |
 | 14 | Delivery receipts (GRN) | working | Live E2E (`verify-live-p2p.mjs`: `GRN-2026-5956BD5` confirmed by warehouse) + `operations.test.ts` | Verified end-to-end in live production |
-| 15 | Invoice upload & extraction | partial | Live E2E (`verify-file-persistence.mjs` **10/10** + `verify-live-p2p.mjs` `matched`/`exact_match`) + `operations.test.ts` | `SAMPLE_PRESETS` removed; supports `multipart/form-data` KV upload; honest `N/A` confidence when absent. In live P2P run, `POST /invoices/extract` returned `usedAi=false` (clean deterministic fallback) |
+| 15 | Invoice upload & extraction | partial | Live E2E (`verify-file-persistence.mjs` **10/10** + live AI probe: **text `usedAi=true`**, **PDF `usedAi=true`** via `toMarkdown` + Llama 3.3 70B) + `ai.test.ts` + `operations.test.ts` | Persistent **Cloudflare KV** storage + Workers AI text & PDF extraction verified live (`INV-PDF-2026-901`, `₹7,080.00`, `overallConfidence=1`). **Image OCR (PNG/JPEG/WEBP)** is wired via `@cf/meta/llama-3.2-11b-vision-instruct` but blocked by Cloudflare error **`5016`** until Meta's Community License (`'agree'`) is accepted on the Cloudflare account |
 | 16 | 3-way match | working | Live E2E (`verify-live-p2p.mjs`: `status=matched`, `matchStatus=exact_match`, `fraudScore=10`) + `operations.test.ts` | Verified end-to-end from PR to `approved_to_pay` (ready to pay) |
 | 17 | Duplicate & fraud detection | working | Live API (`GET /operations/fraud-alerts`) + `operations.test.ts` | Duplicate invoice, bank change, split order, round-sum, and weekend checks verified |
 | 18 | Vendor risk score | working | Live API (`POST /sourcing/vendors/vnd_bharatlog/recalculate-risk` → `risk=68`) + `sourcing.test.ts` | Deterministic 0–100 score from late deliveries, error rate, and bank change |
@@ -53,7 +53,7 @@ Status legend:
 ## Features Still Partial or Not Tested
 - **Partial:**
   - `#9 Email approval links` — Gmail SMTP delivery verified live, `previewUrl` removed, invalid token returns `404`; real single-use inbox link click-through still needs manual verification.
-  - `#15 Invoice upload & extraction` — Persistent Cloudflare KV file upload/download verified `10/10` across a real redeploy; in the live P2P run `POST /invoices/extract` returned `usedAi=false` (fell back cleanly to the deterministic parser), so direct Workers AI extraction JSON conformance is still marked partial.
+  - `#15 Invoice upload & extraction` — Text & PDF extraction verified **live with `usedAi=true`** (`@cf/meta/llama-3.3-70b-instruct-fp8-fast` + `env.AI.toMarkdown`); PNG/JPEG/WEBP image OCR returns Cloudflare error `5016` requiring one-time acceptance of Meta's `llama-3.2-11b-vision-instruct` Community License (`'agree'`) on the Cloudflare account.
   - `#26 Negotiation drafts` — Never auto-sends; Gmail SMTP delivery works, full outbound negotiation email click-through not yet manually triggered.
 - **Not tested:**
   - `#4 Google login (Firebase)` — Requires manual browser OAuth sign-in after enabling Google provider & authorized domain in Firebase Console.

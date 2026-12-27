@@ -334,7 +334,7 @@ try {
   // Clean up KV invoice file if created
   if (invoiceFileKey) {
     try {
-      execSync(`npx wrangler kv key delete --namespace-id ${KV_NS_ID} --remote ${safeSql(invoiceFileKey)}`, { stdio: 'pipe' });
+      execSync(`npx wrangler kv key delete --namespace-id ${KV_NS_ID} --remote "${invoiceFileKey}"`, { stdio: 'pipe' });
       record('Cleanup: delete invoice text from KV', true);
     } catch {
       record('Cleanup: delete invoice text from KV', false, 'manual delete may be needed');

@@ -224,6 +224,38 @@ export const spendChatInputSchema = z.object({
 });
 
 // --- AI Output Validation Schemas (STRICT!) ---
+const nullableConfidence = z
+  .preprocess(
+    (v) => (v === null || v === undefined || v === '' ? 0 : typeof v === 'string' ? Number(v) : v),
+    z.number().min(0).max(1),
+  )
+  .default(0);
+
+const nullableNonNegNumber = z.preprocess(
+  (v) => {
+    if (v === null || v === undefined || v === '') return null;
+    if (typeof v === 'string') {
+      const cleaned = v.replace(/[₹,\s]/g, '');
+      const n = Number(cleaned);
+      return Number.isFinite(n) ? n : v;
+    }
+    return v;
+  },
+  z.number().nonnegative().nullable(),
+);
+
+const nonNegNumber = z.preprocess(
+  (v) => {
+    if (typeof v === 'string') {
+      const cleaned = v.replace(/[₹,\s]/g, '');
+      const n = Number(cleaned);
+      return Number.isFinite(n) ? n : v;
+    }
+    return v;
+  },
+  z.number().nonnegative(),
+);
+
 export const aiInvoiceExtractionSchema = z.object({
   invoiceNumber: z.string().min(1).nullable(),
   vendorName: z.string().nullable(),
@@ -232,29 +264,34 @@ export const aiInvoiceExtractionSchema = z.object({
   dueDate: z.string().nullable(),
   bankAccountNumber: z.string().nullable(),
   bankIfsc: z.string().nullable(),
-  subtotalRupees: z.number().nonnegative().nullable(),
-  taxRupees: z.number().nonnegative().nullable(),
-  totalRupees: z.number().nonnegative().nullable(),
+  subtotalRupees: nullableNonNegNumber,
+  taxRupees: nullableNonNegNumber,
+  totalRupees: nullableNonNegNumber,
   lineItems: z
     .array(
       z.object({
         description: z.string(),
-        quantity: z.number().nonnegative(),
-        unitPriceRupees: z.number().nonnegative(),
-        taxRatePct: z.number().min(0).max(50).optional().default(18),
-        totalRupees: z.number().nonnegative(),
-        confidence: z.number().min(0).max(1).default(0),
+        quantity: nonNegNumber,
+        unitPriceRupees: nonNegNumber,
+        taxRatePct: z
+          .preprocess(
+            (v) => (v === null || v === undefined || v === '' ? 0 : typeof v === 'string' ? Number(v) : v),
+            z.number().min(0).max(50),
+          )
+          .default(0),
+        totalRupees: nonNegNumber,
+        confidence: nullableConfidence,
       }),
     )
     .default([]),
   confidence: z
     .object({
-      invoiceNumber: z.number().min(0).max(1).default(0),
-      vendorName: z.number().min(0).max(1).default(0),
-      dates: z.number().min(0).max(1).default(0),
-      totals: z.number().min(0).max(1).default(0),
-      bankDetails: z.number().min(0).max(1).default(0),
-      overall: z.number().min(0).max(1).default(0),
+      invoiceNumber: nullableConfidence,
+      vendorName: nullableConfidence,
+      dates: nullableConfidence,
+      totals: nullableConfidence,
+      bankDetails: nullableConfidence,
+      overall: nullableConfidence,
     })
     .default({}),
 });

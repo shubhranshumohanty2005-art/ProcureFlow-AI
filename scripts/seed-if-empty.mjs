@@ -1,5 +1,15 @@
 import { execSync } from 'node:child_process';
 
+if (
+  process.argv.some((arg) => arg.includes('--remote')) ||
+  process.env.ENVIRONMENT === 'production' ||
+  process.env.NODE_ENV === 'production' ||
+  process.env.CF_PAGES === '1'
+) {
+  console.error('[ABORT] Refusing to seed demo data in remote or production environment.');
+  process.exit(1);
+}
+
 function run(cmd, opts = {}) {
   return execSync(cmd, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], ...opts });
 }

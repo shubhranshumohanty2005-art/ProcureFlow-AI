@@ -125,17 +125,16 @@ Production deploys directly to Cloudflare Workers (no paid container hosting req
 
 1. `npx wrangler login`
 2. Create D1 database: `npx wrangler d1 create procureflow-db` and paste `database_id` into `wrangler.jsonc`
-3. Apply migrations & optional seed:
+3. Apply migrations (do **not** seed demo data into remote/production D1):
    ```bash
    npx wrangler d1 migrations apply procureflow-db --remote
-   npx tsx src/worker/db/seed-cli.ts scripts/seed.sql
-   npx wrangler d1 execute procureflow-db --remote --file=scripts/seed.sql
    ```
+   *(Demo seed data via `npm run db:seed:local` is strictly for local development and tests.)*
 4. Set secrets via `npx wrangler secret put <KEY>`:
    - `FIREBASE_CLIENT_EMAIL`, `FIREBASE_PRIVATE_KEY` (for Email OTP custom tokens)
    - `SMTP_USER`, `SMTP_PASS` (Gmail address + 16-character Google App Password for all emails — OTP, approval links, invites, reminders)
    - `TELEGRAM_BOT_TOKEN`, `TELEGRAM_WEBHOOK_SECRET` (optional)
-5. Deploy with `VITE_DEMO_MODE=false npm run build && npx wrangler deploy`
+5. Deploy with `npm run build && npx wrangler deploy`
 6. File storage is pre-bound to Cloudflare KV (`FILES_KV`, `STORAGE_BACKEND="kv"` — free tier, no R2 required).
 
 ## License

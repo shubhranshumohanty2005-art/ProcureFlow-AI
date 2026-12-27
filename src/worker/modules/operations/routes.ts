@@ -22,7 +22,7 @@ import { fail, generateId, nowIso, ok } from '../../lib/http.ts';
 import { maskAccountNumber } from '../../lib/crypto.ts';
 import { requireRoles, requireTenant } from '../../middleware/rbac.ts';
 import { createNotification, logAudit } from '../../services/audit.ts';
-import { runStructuredAi, wrapUntrustedData } from '../../services/ai.ts';
+import { extractDocumentTextWithAi, runStructuredAi, wrapUntrustedData } from '../../services/ai.ts';
 import { getStorage, StorageError, validateUpload } from '../../services/storage.ts';
 import { invalidateOrgCache } from '../../services/redis-cache.ts';
 import {
@@ -1440,6 +1440,26 @@ operationsRoutes.post(
       if (!rawText.trim()) {
         if (uploadedMimeType === 'text/plain' || uploadedMimeType === 'text/csv') {
           rawText = new TextDecoder('utf-8').decode(uploadedBytes);
+        } else if (
+          uploadedMimeType === 'application/pdf' ||
+          uploadedMimeType === 'image/png' ||
+          uploadedMimeType === 'image/jpeg' ||
+          uploadedMimeType === 'image/webp'
+        ) {
+          const ocr = await extractDocumentTextWithAi(c.env, {
+            bytes: uploadedBytes,
+            mimeType: uploadedMimeType,
+            fileName: fileName ?? 'invoice',
+          });
+          if (!ocr.text) {
+            return fail(
+              c,
+              'TEXT_EXTRACTION_UNAVAILABLE',
+              `Could not extract text from uploaded ${uploadedMimeType} file${ocr.error ? ` (${ocr.error})` : ''}. Please paste the invoice OCR text alongside the file.`,
+              400,
+            );
+          }
+          rawText = ocr.text;
         } else {
           return fail(
             c,
@@ -1488,7 +1508,9 @@ operationsRoutes.post(
     systemPrompt: [
       'Extract structured Indian B2B GST tax invoice fields into JSON.',
       'Output keys: invoiceNumber, vendorName, vendorGstin, invoiceDate (YYYY-MM-DD), dueDate (YYYY-MM-DD), bankAccountNumber, bankIfsc, subtotalRupees, taxRupees, totalRupees, lineItems ([{description, quantity, unitPriceRupees, taxRatePct, totalRupees, confidence}]), confidence ({invoiceNumber, vendorName, dates, totals, bankDetails, overall}).',
-      'Return null for fields not present. Do not invent numbers.',
+      'Return null for text/amount fields not present. Do not invent numbers.',
+      'For every confidence field, return a number between 0.0 and 1.0 (never null; use 0.0 when a field is missing, and 0.8-1.0 when clearly present in the document).',
+      'If taxRatePct is missing for a line item, return 0 (never null).',
     ].join('\n'),
     userPrompt: wrapUntrustedData('invoice', rawText),
     schema: aiInvoiceExtractionSchema,

@@ -3,9 +3,19 @@ import path from 'node:path';
 
 /**
  * Deterministic SQL seed generator for ProcureFlow AI.
+ * LOCAL DEVELOPMENT & TESTS ONLY — NEVER execute generated SQL against remote/production D1.
  * All money values are stored as INTEGER paise (1 INR = 100 paise).
  * Run: npx tsx src/worker/db/seed-cli.ts [output-path]
  */
+
+if (
+  process.argv.some((arg) => arg.includes('--remote')) ||
+  process.env.ENVIRONMENT === 'production' ||
+  process.env.NODE_ENV === 'production'
+) {
+  console.error('[ABORT] seed-cli.ts is for local development/tests only.');
+  process.exit(1);
+}
 
 function esc(val: string | number | boolean | null | undefined): string {
   if (val === null || val === undefined) return 'NULL';

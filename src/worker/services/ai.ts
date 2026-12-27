@@ -93,11 +93,16 @@ export async function runStructuredAi<T>(
 
     const parsed = opts.schema.safeParse(rawOutput);
     if (!parsed.success) {
+      const issueSummary = parsed.error.issues
+        .slice(0, 6)
+        .map((i) => `${i.path.join('.') || 'root'}: ${i.message}`)
+        .join('; ');
+      console.error(`[WorkersAI:schema_error] model=${model} issues=${issueSummary}`);
       return {
         data: opts.fallback(),
         usedAi: false,
         model,
-        warning: `AI output failed schema validation; fell back to deterministic parser.`,
+        warning: `AI output failed schema validation (${issueSummary}); fell back to deterministic parser.`,
       };
     }
 
@@ -106,12 +111,15 @@ export async function runStructuredAi<T>(
       usedAi: true,
       model,
     };
-  } catch {
+  } catch (err) {
+    const rawMsg = err instanceof Error ? err.message : String(err);
+    const safeMsg = rawMsg.replace(/Bearer\s+\S+/gi, 'Bearer [REDACTED]').slice(0, 240);
+    console.error(`[WorkersAI:error] model=${model} error=${safeMsg}`);
     return {
       data: opts.fallback(),
       usedAi: false,
       model,
-      warning: 'Workers AI call failed or hit free daily limit; fell back to deterministic mode.',
+      warning: `Workers AI call failed (${safeMsg}); fell back to deterministic mode.`,
     };
   }
 }
@@ -152,6 +160,95 @@ export async function runTextAi(
     return { text, usedAi: true, model };
   } catch {
     return { text: opts.fallback(), usedAi: false, model };
+  }
+}
+
+export async function extractDocumentTextWithAi(
+  env: Env,
+  opts: { bytes: ArrayBuffer; mimeType: string; fileName: string },
+): Promise<{ text: string | null; usedAi: boolean; model: string; error?: string }> {
+  const { bytes, mimeType, fileName } = opts;
+
+  if (!env.AI) {
+    return {
+      text: null,
+      usedAi: false,
+      model: 'unavailable',
+      error: 'Workers AI binding is unavailable.',
+    };
+  }
+
+  try {
+    if (mimeType === 'application/pdf') {
+      if (typeof env.AI.toMarkdown !== 'function') {
+        return {
+          text: null,
+          usedAi: false,
+          model: 'workers-ai-tomarkdown',
+          error: 'Workers AI toMarkdown is unavailable in this runtime.',
+        };
+      }
+      const res = await env.AI.toMarkdown({
+        name: fileName,
+        blob: new Blob([bytes], { type: mimeType }),
+      });
+      if (res.format === 'markdown' && typeof res.data === 'string' && res.data.trim().length > 0) {
+        return { text: res.data.trim(), usedAi: true, model: 'workers-ai-tomarkdown' };
+      }
+      const errDetail = res.format === 'error' ? res.error : 'Empty text extracted from PDF';
+      return {
+        text: null,
+        usedAi: false,
+        model: 'workers-ai-tomarkdown',
+        error: errDetail.slice(0, 240),
+      };
+    }
+
+    if (mimeType === 'image/png' || mimeType === 'image/jpeg' || mimeType === 'image/webp') {
+      if (typeof env.AI.run !== 'function') {
+        return {
+          text: null,
+          usedAi: false,
+          model: getModelName(env, 'vision'),
+          error: 'Workers AI run binding is unavailable.',
+        };
+      }
+      const visionModel = getModelName(env, 'vision');
+      const res = (await env.AI.run(visionModel as keyof AiModels, {
+        prompt:
+          'Transcribe ALL visible text verbatim from this invoice image. Include invoice number, vendor name, GSTIN, invoice date, due date, bank account number, IFSC code, every line item (description, quantity, unit price, tax rate, amount), subtotal, GST/tax, and grand total. Output plain text only with no commentary.',
+        image: Array.from(new Uint8Array(bytes)),
+        max_tokens: 1600,
+        temperature: 0,
+      })) as { response?: string };
+      const text = typeof res?.response === 'string' ? res.response.trim() : '';
+      if (!text) {
+        return {
+          text: null,
+          usedAi: false,
+          model: visionModel,
+          error: 'Vision model returned empty text.',
+        };
+      }
+      return { text, usedAi: true, model: visionModel };
+    }
+
+    return {
+      text: null,
+      usedAi: false,
+      model: 'unsupported',
+      error: `Automatic text extraction is not supported for ${mimeType}.`,
+    };
+  } catch (err) {
+    const rawMsg = err instanceof Error ? err.message : String(err);
+    const safeMsg = rawMsg.replace(/Bearer\s+\S+/gi, 'Bearer [REDACTED]').slice(0, 240);
+    console.error(`[WorkersAI:doc_extract_error] mime=${mimeType} error=${safeMsg}`);
+    return {
+      text: null,
+      usedAi: false,
+      model: mimeType === 'application/pdf' ? 'workers-ai-tomarkdown' : getModelName(env, 'vision'),
+      error: safeMsg,
+    };
   }
 }
 
