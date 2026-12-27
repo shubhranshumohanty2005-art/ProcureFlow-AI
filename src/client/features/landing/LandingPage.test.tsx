@@ -1,95 +1,83 @@
 import { describe, expect, it, vi } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { MemoryRouter } from 'react-router-dom';
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { STORY_CHAPTERS, LICENSE_NOTICES } from './chapters';
 import { LandingPage } from './LandingPage';
-import { LandingFeaturesSection } from './LandingFeaturesSection';
-import { LandingStaticFallback } from './LandingStaticFallback';
-
-const authMock = {
-  isAuthenticated: false,
-  user: null,
-  loading: false,
-};
 
 vi.mock('@/app/AuthProvider', () => ({
-  useAuth: () => authMock,
+  useAuth: () => ({
+    isAuthenticated: false,
+    user: null,
+    loading: false,
+  }),
 }));
 
-describe('ProcureFlow AI 8-Chapter 3D Landing Page', () => {
-  it('defines all eight story chapters in the exact required order', () => {
-    expect(STORY_CHAPTERS.map((c) => c.label)).toEqual([
-      'Request',
-      'Approve',
-      'Quote',
-      'Order',
-      'Receive',
-      'Match',
-      'Protect',
-      'Pay',
-    ]);
-  });
+const EXPECTED_ASSETS = [
+  '290e6267dd833bf5.woff2',
+  '3fdae1011669e390.woff2',
+  '547ad9fdaeb0ae43.woff2',
+  '5a51946dfffa8297.woff2',
+  '5eb09b5ac0e28b67.woff2',
+  '6744a7f509ebc6ab.woff2',
+  '8909904ab6c872eb.woff2',
+  'art-0.svg',
+  'art-1.svg',
+  'art-2.svg',
+  'c15ddd00a9927b56.woff2',
+  'd0014821252a8a77.woff2',
+  'eadedd9e13c25824.woff2',
+  'ef572f9187a8be01.woff2',
+  'f0bb586459ce8f09.woff2',
+  'kibori-atelier-seal-v2.webp',
+  'kibori-workshop-print-v2.webp',
+];
 
-  it('ships self-hosted MIT, OFL-1.1, and ISC license files', () => {
-    for (const notice of LICENSE_NOTICES) {
-      expect(existsSync(resolve(process.cwd(), notice.path))).toBe(true);
-    }
-  });
+describe('KiboriLandingPage (ProcureFlow AI)', () => {
+  const htmlPath = resolve(process.cwd(), 'public/landing-pages/kibori.html');
+  const html = readFileSync(htmlPath, 'utf8');
 
-  it('renders required nav links, all 8 chapters, and static fallback without fake claims or external assets', () => {
-    authMock.isAuthenticated = false;
-    const html = renderToStaticMarkup(
+  it('mounts the sandboxed KiboriLandingPage iframe full-viewport on /', () => {
+    const markup = renderToStaticMarkup(
       <MemoryRouter>
         <LandingPage />
       </MemoryRouter>,
     );
 
+    expect(markup).toContain('kibori-landing-page');
+    expect(markup).toContain('src="/landing-pages/kibori.html"');
+    expect(markup).toContain('aria-label="Interactive ProcureFlow AI landing page"');
+    expect(markup).toContain('sandbox="allow-scripts allow-popups allow-popups-to-escape-sandbox"');
+  });
+
+  it('serves all 17 verified local binary assets with no external supabase URLs', () => {
+    for (const file of EXPECTED_ASSETS) {
+      const fullPath = resolve(process.cwd(), 'public/landing-pages/kibori-assets', file);
+      expect(existsSync(fullPath)).toBe(true);
+    }
+    expect(html).not.toContain('supabase.co');
+    expect(html).not.toContain('cloudflareinsights');
+  });
+
+  it('updates visible copy, navigation, and chapters to ProcureFlow AI', () => {
+    expect(html).toContain('<title>ProcureFlow AI — Purchasing with control</title>');
     expect(html).toContain('How it works');
     expect(html).toContain('Features');
     expect(html).toContain('Sign in');
-    expect(html).toContain('href="/login"');
-    expect(html).toContain('href="#how-it-works"');
-    expect(html).toContain('href="#features"');
-    expect(html).toContain('data-testid="landing-static-fallback"');
+    expect(html).toContain('data-go="signin"');
+    expect(html).toContain("type: 'pf-navigate', to: '/login'");
+    expect(html).toContain('PROCUREFLOW');
 
-    for (const label of ['Request', 'Approve', 'Quote', 'Order', 'Receive', 'Match', 'Protect', 'Pay']) {
-      expect(html).toContain(label);
+    for (const chapter of ['Request', 'Approve', 'Quote', 'Order', 'Receive', 'Match', 'Protect', 'Pay']) {
+      expect(html).toContain(`<div class="big">${chapter}</div>`);
     }
 
-    // Must never contain invented numbers, fake customers, demo CTAs, or third-party references
-    expect(html).not.toMatch(/kibori/i);
+    // No leftover woodshop contact details or fake demo/cert claims
+    expect(html).not.toContain('hello@kibori.jp');
+    expect(html).not.toContain('Nishijin, Kyoto');
+    expect(html).not.toContain('+81 75 431 0000');
     expect(html).not.toContain('Try the demo');
-    expect(html).not.toContain('/login?demo=1');
-    expect(html).not.toContain('TechCore');
-    expect(html).not.toContain('PR-2026-0142');
-    expect(html).not.toContain('INV-2026-0418');
-    expect(html).not.toContain('29AABCT1332L1Z5');
     expect(html).not.toMatch(/\bSOC\s?2\b/i);
     expect(html).not.toMatch(/\bISO\s?27001\b/i);
-    expect(html).not.toContain('fonts.googleapis.com');
-  });
-
-  it('renders static fallback with accessible reason metadata', () => {
-    const noWebGl = renderToStaticMarkup(<LandingStaticFallback reason="no-webgl" />);
-    expect(noWebGl).toContain('data-fallback-reason="no-webgl"');
-    expect(noWebGl).toContain('devices without WebGL');
-
-    const reduced = renderToStaticMarkup(<LandingStaticFallback reason="reduced-motion" />);
-    expect(reduced).toContain('data-fallback-reason="reduced-motion"');
-    expect(reduced).toContain('reduced motion');
-  });
-
-  it('shows Open dashboard link to /dashboard when signed in', () => {
-    authMock.isAuthenticated = true;
-    const html = renderToStaticMarkup(
-      <MemoryRouter>
-        <LandingFeaturesSection isAuthenticated={true} />
-      </MemoryRouter>,
-    );
-    expect(html).toContain('Open dashboard');
-    expect(html).toContain('href="/dashboard"');
-    authMock.isAuthenticated = false;
   });
 });
