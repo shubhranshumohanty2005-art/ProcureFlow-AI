@@ -9,6 +9,7 @@ import { toast } from 'sonner';
 import {
   AlertCircle,
   CheckCircle2,
+  FileText,
   Mic,
   MicOff,
   Plus,
@@ -22,6 +23,7 @@ import { DEFAULT_CATEGORIES, PRIORITIES } from '@shared/constants.ts';
 import { formatINR, formatINRCompact, rupeesToPaise } from '@shared/money.ts';
 import { api } from '@/lib/api';
 import { PageHeader } from '@/components/shared/DataStates';
+import { DraggableKpiGrid } from '@/components/shared/DraggableKpiGrid';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
@@ -398,6 +400,45 @@ export function QuickRequestPage() {
             </motion.div>
           )}
         </AnimatePresence>
+
+        <DraggableKpiGrid
+          storageKey="pf_kpi_quick_request"
+          rowAspect={0.54}
+          items={[
+            {
+              id: 'qr_items',
+              label: 'Line Items',
+              value: String(watchedItems.length),
+              sublabel: 'Ready for review',
+              icon: <FileText className="h-4 w-4" />,
+              tone: 'brand',
+            },
+            {
+              id: 'qr_total',
+              label: 'Estimated Total',
+              value: formatINR(totalEstimatedPaise, { decimals: false }),
+              sublabel: 'Integer-paise preview',
+              icon: <Sparkles className="h-4 w-4" />,
+              tone: totalEstimatedPaise > 0 ? 'success' : 'default',
+            },
+            {
+              id: 'qr_source',
+              label: 'Input Source',
+              value: inputSource === 'voice' ? 'Voice' : 'Text',
+              sublabel: speechSupported ? 'Mic & paste supported' : 'Paste / type mode',
+              icon: <Mic className="h-4 w-4" />,
+              tone: isListening ? 'warning' : 'default',
+            },
+            {
+              id: 'qr_mode',
+              label: 'Review Mode',
+              value: parseMeta ? (parseMeta.usedAi ? 'AI Parsed' : 'Fallback') : 'Manual',
+              sublabel: 'Never auto-submitted',
+              icon: <CheckCircle2 className="h-4 w-4" />,
+              tone: 'success',
+            },
+          ]}
+        />
 
         <div className="grid grid-cols-1 gap-6 xl:grid-cols-12">
           {/* Left: Voice & Text Capture Panel */}

@@ -29,6 +29,7 @@ import type { SpendChatChart } from '@shared/types.ts';
 import { formatINR } from '@shared/money.ts';
 import { api } from '@/lib/api';
 import { ErrorState, PageHeader } from '@/components/shared/DataStates';
+import { DraggableKpiGrid } from '@/components/shared/DraggableKpiGrid';
 import { Card, CardContent } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -261,7 +262,37 @@ export function SpendChatPage() {
         }
       />
 
-      <Card className="flex h-[calc(100vh-220px)] min-h-[520px] flex-col overflow-hidden">
+      <DraggableKpiGrid
+        storageKey="pf_kpi_spend_chat"
+        maxColumns={3}
+        rowAspect={0.48}
+        items={[
+          {
+            id: 'sc_msgs',
+            label: 'Messages',
+            value: String(messages.length),
+            sublabel: 'Conversation history',
+            tone: 'brand',
+          },
+          {
+            id: 'sc_safety',
+            label: 'Query Safety',
+            value: 'Parameterized',
+            sublabel: 'No AI-generated SQL',
+            icon: <ShieldCheck className="h-4 w-4" />,
+            tone: 'success',
+          },
+          {
+            id: 'sc_engine',
+            label: 'Mode',
+            value: 'Live Data',
+            sublabel: 'Scoped to active org',
+            icon: <Sparkles className="h-4 w-4" />,
+          },
+        ]}
+      />
+
+      <Card className="flex h-[calc(100vh-370px)] min-h-[420px] flex-col overflow-hidden">
         {/* Conversation Feed */}
         <CardContent className="flex-1 overflow-y-auto p-5 space-y-5">
           {isLoading ? (
