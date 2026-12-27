@@ -41,9 +41,9 @@ interface QuoteRow {
   vendorName: string;
   vendorCode: string;
   vendorEmail: string;
-  vendorQualityScore: number;
-  vendorOnTimeRatePct: number;
-  vendorRiskLevel: string;
+  vendorQualityScore?: number;
+  vendorOnTimeRatePct?: number;
+  vendorRiskLevel?: string;
   quoteNumber: string;
   status: string;
   subtotalPaise: number;
@@ -52,11 +52,11 @@ interface QuoteRow {
   deliveryDays: number;
   paymentTermsDays: number;
   notes: string | null;
-  priceAnomalyScore: number;
-  priceAnomalyReason: string | null;
-  isRecommended: boolean;
-  recommendationScore: number;
-  recommendationReason: string | null;
+  priceAnomalyScore?: number;
+  priceAnomalyReason?: string | null;
+  isRecommended?: boolean;
+  recommendationScore?: number;
+  recommendationReason?: string | null;
   submittedAt: string;
   items: {
     id: string;
@@ -117,6 +117,7 @@ export function QuotesPage() {
   const negotiationsQuery = useQuery({
     queryKey: ['sourcing', 'negotiations'],
     queryFn: () => api.get<NegotiationDraft[]>('/sourcing/negotiations'),
+    enabled: canDecide,
   });
 
   const selectQuoteMutation = useMutation({
@@ -132,11 +133,14 @@ export function QuotesPage() {
           description: res.splitOrderDescription ?? undefined,
           duration: 7000,
         });
+        void qc.invalidateQueries({ queryKey: ['operations', 'fraud-alerts'] });
       } else {
         toast.success(`Quote selected and Purchase Order ${res.poNumber} created!`);
       }
       void qc.invalidateQueries({ queryKey: ['sourcing', 'quotes'] });
       void qc.invalidateQueries({ queryKey: ['sourcing', 'purchase-orders'] });
+      void qc.invalidateQueries({ queryKey: ['sourcing', 'portal'] });
+      void qc.invalidateQueries({ queryKey: ['procurement', 'requests'] });
     },
     onError: (err: Error) => toast.error(err.message),
   });
@@ -144,11 +148,15 @@ export function QuotesPage() {
   const generateDraftMutation = useMutation({
     mutationFn: () => {
       if (!drawerQuote) throw new Error('No quote selected');
+      const targetNum = Number(targetRupees);
+      if (!Number.isFinite(targetNum) || targetNum <= 0) {
+        throw new Error('Enter a valid positive target subtotal');
+      }
       return api.post<NegotiationDraft & { usedAi: boolean; warning?: string }>(
         '/sourcing/negotiations/draft',
         {
           quoteId: drawerQuote.id,
-          targetPricePaise: rupeesToPaise(Number(targetRupees) || 0),
+          targetPricePaise: rupeesToPaise(targetNum),
           tone,
           notes: buyerNotes || undefined,
         },
@@ -162,6 +170,7 @@ export function QuotesPage() {
         draft.usedAi
           ? 'AI counter-offer drafted for human review'
           : 'Counter-offer drafted (deterministic template) for review',
+        draft.warning ? { description: draft.warning } : undefined,
       );
       void qc.invalidateQueries({ queryKey: ['sourcing', 'negotiations'] });
     },
@@ -169,11 +178,15 @@ export function QuotesPage() {
   });
 
   const sendDraftMutation = useMutation({
-    mutationFn: (vars: { id: string; subject: string; body: string }) =>
-      api.post<{ recipient: string; provider: string }>(`/sourcing/negotiations/${vars.id}/send`, {
-        subject: vars.subject,
-        body: vars.body,
-      }),
+    mutationFn: (vars: { id: string; subject: string; body: string }) => {
+      if (vars.subject.trim().length < 3 || vars.body.trim().length < 10) {
+        throw new Error('Email subject (min 3 chars) and body (min 10 chars) are required');
+      }
+      return api.post<{ recipient: string; provider: string }>(`/sourcing/negotiations/${vars.id}/send`, {
+        subject: vars.subject.trim(),
+        body: vars.body.trim(),
+      });
+    },
     onSuccess: (res) => {
       toast.success(`Counter-offer email sent to ${res.recipient} (${res.provider})`);
       setActiveDraft(null);
@@ -211,14 +224,14 @@ export function QuotesPage() {
       }
     }
     for (const g of groups.values()) {
-      g.quotes.sort((a, b) => b.recommendationScore - a.recommendationScore);
+      g.quotes.sort((a, b) => (b.recommendationScore ?? 0) - (a.recommendationScore ?? 0));
     }
     return Array.from(groups.values());
   }, [quotesQuery.data]);
 
   const kpis = useMemo(() => {
     const list = quotesQuery.data ?? [];
-    const anomalies = list.filter((q) => q.priceAnomalyScore >= 0.45).length;
+    const anomalies = list.filter((q) => (q.priceAnomalyScore ?? 0) >= 0.45).length;
     const recommended = list.filter((q) => q.isRecommended).length;
     const drafts = (negotiationsQuery.data ?? []).filter((d) => d.status === 'draft').length;
     return { total: list.length, groups: groupedByPr.length, anomalies, recommended, drafts };
@@ -226,7 +239,7 @@ export function QuotesPage() {
 
   const openNegotiationDrawer = (quote: QuoteRow) => {
     setDrawerQuote(quote);
-    const suggestedTarget = Math.round((quote.subtotalPaise * 0.88) / 100);
+    const suggestedTarget = Math.max(1, Math.round((quote.subtotalPaise * 0.88) / 100));
     setTargetRupees(String(suggestedTarget));
     setTone('collaborative');
     setBuyerNotes('');
@@ -241,32 +254,34 @@ export function QuotesPage() {
         title="Quotes & Smart Comparison"
         description="Deterministic vendor ranking (Price 45% · Quality 30% · Delivery 25%), price anomaly detection, and human-reviewed AI negotiation drafts."
         actions={
-          <div className="inline-flex rounded-lg border border-border bg-surface p-0.5">
-            <button
-              type="button"
-              onClick={() => setTab('comparison')}
-              className={cn(
-                'rounded-md px-3 py-1.5 text-xs font-medium transition-colors cursor-pointer',
-                tab === 'comparison'
-                  ? 'bg-[#4F46E5] text-white'
-                  : 'text-muted hover:text-foreground',
-              )}
-            >
-              Quote Comparison ({kpis.groups})
-            </button>
-            <button
-              type="button"
-              onClick={() => setTab('negotiations')}
-              className={cn(
-                'rounded-md px-3 py-1.5 text-xs font-medium transition-colors cursor-pointer',
-                tab === 'negotiations'
-                  ? 'bg-[#4F46E5] text-white'
-                  : 'text-muted hover:text-foreground',
-              )}
-            >
-              Negotiation Drafts ({negotiationsQuery.data?.length ?? 0})
-            </button>
-          </div>
+          canDecide ? (
+            <div className="inline-flex rounded-lg border border-border bg-surface p-0.5">
+              <button
+                type="button"
+                onClick={() => setTab('comparison')}
+                className={cn(
+                  'rounded-md px-3 py-1.5 text-xs font-medium transition-colors cursor-pointer',
+                  tab === 'comparison'
+                    ? 'bg-[#4F46E5] text-white'
+                    : 'text-muted hover:text-foreground',
+                )}
+              >
+                Quote Comparison ({kpis.groups})
+              </button>
+              <button
+                type="button"
+                onClick={() => setTab('negotiations')}
+                className={cn(
+                  'rounded-md px-3 py-1.5 text-xs font-medium transition-colors cursor-pointer',
+                  tab === 'negotiations'
+                    ? 'bg-[#4F46E5] text-white'
+                    : 'text-muted hover:text-foreground',
+                )}
+              >
+                Negotiation Drafts ({negotiationsQuery.data?.length ?? 0})
+              </button>
+            </div>
+          ) : undefined
         }
       />
 
@@ -342,7 +357,7 @@ export function QuotesPage() {
                 <CardContent className="p-5">
                   <div className="grid grid-cols-1 gap-4 lg:grid-cols-2 xl:grid-cols-3">
                     {group.quotes.map((q) => {
-                      const isAnomaly = q.priceAnomalyScore >= 0.45;
+                      const isAnomaly = (q.priceAnomalyScore ?? 0) >= 0.45;
                       return (
                         <div
                           key={q.id}
@@ -390,7 +405,7 @@ export function QuotesPage() {
                               <div className="text-right">
                                 <p className="text-[11px] text-muted">Match Score</p>
                                 <p className="text-lg font-bold tabular-nums text-[#4F46E5]">
-                                  {q.recommendationScore.toFixed(1)}
+                                  {(q.recommendationScore ?? 0).toFixed(1)}
                                 </p>
                               </div>
                             </div>
@@ -406,13 +421,15 @@ export function QuotesPage() {
                               </div>
                               <div className="rounded-md border border-border px-2 py-1.5">
                                 <div className="mt-1 font-semibold tabular-nums text-foreground">
-                                  {q.vendorQualityScore}/100
+                                  {q.vendorQualityScore ?? '—'}/100
                                 </div>
                                 <div className="text-[10px] text-muted">Quality</div>
                               </div>
                               <div className="rounded-md border border-border px-2 py-1.5">
                                 <div className="mt-1 font-semibold tabular-nums text-foreground">
-                                  {q.vendorOnTimeRatePct.toFixed(0)}%
+                                  {q.vendorOnTimeRatePct != null
+                                    ? `${q.vendorOnTimeRatePct.toFixed(0)}%`
+                                    : '—'}
                                 </div>
                                 <div className="text-[10px] text-muted">On-Time</div>
                               </div>
@@ -438,7 +455,7 @@ export function QuotesPage() {
                                 <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
                                 <div>
                                   <span className="font-semibold">
-                                    Price Anomaly (score {q.priceAnomalyScore.toFixed(2)})
+                                    Price Anomaly (score {(q.priceAnomalyScore ?? 0).toFixed(2)})
                                   </span>
                                   {q.priceAnomalyReason && (
                                     <p className="mt-0.5 opacity-90">{q.priceAnomalyReason}</p>
@@ -483,7 +500,10 @@ export function QuotesPage() {
       ) : negotiationsQuery.isLoading ? (
         <LoadingState rows={4} />
       ) : negotiationsQuery.isError ? (
-        <ErrorState message={(negotiationsQuery.error as Error).message} />
+        <ErrorState
+          message={(negotiationsQuery.error as Error).message}
+          onRetry={() => negotiationsQuery.refetch()}
+        />
       ) : !negotiationsQuery.data || negotiationsQuery.data.length === 0 ? (
         <EmptyState
           title="No negotiation drafts yet"

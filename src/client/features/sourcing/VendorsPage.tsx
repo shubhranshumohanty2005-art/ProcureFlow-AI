@@ -61,14 +61,14 @@ interface VendorRow {
   paymentTermsDays: number;
   earlyPayDiscountPct: number;
   earlyPayDays: number;
-  qualityScore: number;
-  deliveryScore: number;
-  priceScore: number;
-  riskScore: number;
-  riskLevel: string;
-  onTimeRatePct: number;
-  invoiceErrorRatePct: number;
-  avgLeadDays: number;
+  qualityScore?: number;
+  deliveryScore?: number;
+  priceScore?: number;
+  riskScore?: number;
+  riskLevel?: string;
+  onTimeRatePct?: number;
+  invoiceErrorRatePct?: number;
+  avgLeadDays?: number;
   status: string;
 }
 
@@ -84,7 +84,7 @@ interface BankChange {
 }
 
 interface VendorDetail extends VendorRow {
-  scorecard: {
+  scorecard?: {
     qualityScore: number;
     deliveryScore: number;
     priceScore: number;
@@ -123,7 +123,8 @@ interface VendorDetail extends VendorRow {
   }[];
 }
 
-function ScoreMiniBar({ value, tone = 'brand' }: { value: number; tone?: 'brand' | 'emerald' | 'amber' | 'rose' }) {
+function ScoreMiniBar({ value, tone = 'brand' }: { value?: number; tone?: 'brand' | 'emerald' | 'amber' | 'rose' }) {
+  if (value == null) return <span className="text-xs text-muted">—</span>;
   const color =
     tone === 'emerald'
       ? 'bg-emerald-500'
@@ -233,6 +234,7 @@ export function VendorsPage() {
     onSuccess: (created) => {
       toast.success(`Added vendor ${created.name} (${created.code})`);
       void qc.invalidateQueries({ queryKey: ['sourcing', 'vendors'] });
+      void qc.invalidateQueries({ queryKey: ['sourcing', 'portal'] });
       setShowAddModal(false);
       setNewVendor({
         name: '',
@@ -277,6 +279,8 @@ export function VendorsPage() {
       );
       void qc.invalidateQueries({ queryKey: ['sourcing', 'vendors'] });
       void qc.invalidateQueries({ queryKey: ['sourcing', 'vendor', selectedVendorId] });
+      void qc.invalidateQueries({ queryKey: ['sourcing', 'portal'] });
+      void qc.invalidateQueries({ queryKey: ['operations', 'fraud-alerts'] });
     },
     onError: (err: Error) => toast.error(err.message),
   });
@@ -289,6 +293,8 @@ export function VendorsPage() {
       setBankForm({ bankAccountHolder: '', bankAccountNumber: '', bankIfsc: '', bankName: '' });
       void qc.invalidateQueries({ queryKey: ['sourcing', 'vendors'] });
       void qc.invalidateQueries({ queryKey: ['sourcing', 'vendor', selectedVendorId] });
+      void qc.invalidateQueries({ queryKey: ['sourcing', 'portal'] });
+      void qc.invalidateQueries({ queryKey: ['operations', 'fraud-alerts'] });
     },
     onError: (err: Error) => toast.error(err.message),
   });
@@ -299,13 +305,16 @@ export function VendorsPage() {
     const active = list.filter((v) => v.status === 'active').length;
     const highRisk = list.filter((v) => v.riskLevel === 'high' || v.riskLevel === 'critical').length;
     const unverifiedBank = list.filter((v) => !v.bankVerified).length;
-    const avgQuality = total ? Math.round(list.reduce((s, v) => s + v.qualityScore, 0) / total) : 0;
+    const scoredVendors = list.filter((v) => v.qualityScore != null);
+    const avgQuality = scoredVendors.length
+      ? Math.round(scoredVendors.reduce((s, v) => s + (v.qualityScore ?? 0), 0) / scoredVendors.length)
+      : 0;
     return { total, active, highRisk, unverifiedBank, avgQuality };
   }, [allVendorsQuery.data]);
 
   const chartData = useMemo(() => {
     const d = detailQuery.data;
-    if (!d) return [];
+    if (!d?.scorecard) return [];
     return [
       { metric: 'Quality', score: d.scorecard.qualityScore, fill: '#4F46E5' },
       { metric: 'Delivery', score: d.scorecard.deliveryScore, fill: '#10B981' },
@@ -473,10 +482,10 @@ export function VendorsPage() {
                       <Badge variant="outline">{v.category}</Badge>
                     </td>
                     <td className="px-4 py-3">
-                      <ScoreMiniBar value={v.qualityScore} tone={v.qualityScore >= 85 ? 'emerald' : 'brand'} />
+                      <ScoreMiniBar value={v.qualityScore} tone={(v.qualityScore ?? 0) >= 85 ? 'emerald' : 'brand'} />
                     </td>
                     <td className="px-4 py-3">
-                      <ScoreMiniBar value={v.deliveryScore} tone={v.deliveryScore >= 85 ? 'emerald' : v.deliveryScore >= 70 ? 'amber' : 'rose'} />
+                      <ScoreMiniBar value={v.deliveryScore} tone={(v.deliveryScore ?? 0) >= 85 ? 'emerald' : (v.deliveryScore ?? 0) >= 70 ? 'amber' : 'rose'} />
                     </td>
                     <td className="px-4 py-3">
                       <ScoreMiniBar value={v.priceScore} tone="brand" />
@@ -484,9 +493,9 @@ export function VendorsPage() {
                     <td className="px-4 py-3">
                       <div className="flex items-center gap-2">
                         <span className="text-xs font-semibold tabular-nums text-foreground">
-                          {v.riskScore}
+                          {v.riskScore ?? '—'}
                         </span>
-                        <Badge status={v.riskLevel}>{v.riskLevel}</Badge>
+                        {v.riskLevel && <Badge status={v.riskLevel}>{v.riskLevel}</Badge>}
                       </div>
                     </td>
                     <td className="px-4 py-3">
@@ -563,7 +572,9 @@ export function VendorsPage() {
                     <div className="rounded-lg border border-border bg-surface-muted/40 p-3">
                       <p className="text-[11px] text-muted">On-Time Rate</p>
                       <p className="mt-1 text-lg font-semibold tabular-nums text-foreground">
-                        {detailQuery.data.onTimeRatePct.toFixed(1)}%
+                        {detailQuery.data.onTimeRatePct != null
+                          ? `${detailQuery.data.onTimeRatePct.toFixed(1)}%`
+                          : '—'}
                       </p>
                     </div>
                     <div className="rounded-lg border border-border bg-surface-muted/40 p-3">
@@ -582,20 +593,23 @@ export function VendorsPage() {
                   </div>
 
                   {/* Scorecard Chart */}
+                  {detailQuery.data.scorecard && (
                   <Card>
                     <CardHeader className="flex-row items-center justify-between space-y-0 pb-2">
                       <CardTitle>Scorecard & Risk Breakdown</CardTitle>
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        disabled={recalculateMutation.isPending}
-                        onClick={() => recalculateMutation.mutate(detailQuery.data.id)}
-                      >
-                        <RefreshCw
-                          className={cn('h-3.5 w-3.5', recalculateMutation.isPending && 'animate-spin')}
-                        />
-                        Recalculate Risk
-                      </Button>
+                      {canManage && (
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          disabled={recalculateMutation.isPending}
+                          onClick={() => recalculateMutation.mutate(detailQuery.data.id)}
+                        >
+                          <RefreshCw
+                            className={cn('h-3.5 w-3.5', recalculateMutation.isPending && 'animate-spin')}
+                          />
+                          Recalculate Risk
+                        </Button>
+                      )}
                     </CardHeader>
                     <CardContent className="space-y-3">
                       <div className="h-48 w-full">
@@ -658,6 +672,7 @@ export function VendorsPage() {
                       </ul>
                     </CardContent>
                   </Card>
+                  )}
 
                   {/* Bank Details & Verification History */}
                   <Card>
@@ -836,7 +851,7 @@ export function VendorsPage() {
                     required
                     value={newVendor.name}
                     onChange={(e) => setNewVendor({ ...newVendor, name: e.target.value })}
-                    placeholder="e.g. Nexus Components Pvt Ltd"
+                    placeholder="Enter vendor legal name"
                   />
                 </div>
                 <div className="space-y-1">
@@ -845,7 +860,7 @@ export function VendorsPage() {
                     required
                     value={newVendor.contactName}
                     onChange={(e) => setNewVendor({ ...newVendor, contactName: e.target.value })}
-                    placeholder="Aarav Mehta"
+                    placeholder="Primary contact name"
                   />
                 </div>
                 <div className="space-y-1">
@@ -855,7 +870,7 @@ export function VendorsPage() {
                     type="email"
                     value={newVendor.email}
                     onChange={(e) => setNewVendor({ ...newVendor, email: e.target.value })}
-                    placeholder="billing@nexus.in"
+                    placeholder="billing@company.com"
                   />
                 </div>
                 <div className="space-y-1">
@@ -877,7 +892,7 @@ export function VendorsPage() {
                   <Input
                     value={newVendor.gstin}
                     onChange={(e) => setNewVendor({ ...newVendor, gstin: e.target.value })}
-                    placeholder="29AABCN1234K1Z5"
+                    placeholder="15-character GSTIN (optional)"
                   />
                 </div>
                 <div className="space-y-1">
@@ -908,7 +923,7 @@ export function VendorsPage() {
                   <Input
                     value={newVendor.bankName}
                     onChange={(e) => setNewVendor({ ...newVendor, bankName: e.target.value })}
-                    placeholder="HDFC Bank"
+                    placeholder="Bank name"
                   />
                 </div>
                 <div className="space-y-1">
@@ -916,7 +931,7 @@ export function VendorsPage() {
                   <Input
                     value={newVendor.bankIfsc}
                     onChange={(e) => setNewVendor({ ...newVendor, bankIfsc: e.target.value })}
-                    placeholder="HDFC0001234"
+                    placeholder="11-character IFSC code"
                   />
                 </div>
                 <div className="sm:col-span-2 space-y-1">
@@ -926,7 +941,7 @@ export function VendorsPage() {
                     onChange={(e) =>
                       setNewVendor({ ...newVendor, bankAccountNumber: e.target.value })
                     }
-                    placeholder="50200012345678"
+                    placeholder="Account number"
                   />
                 </div>
               </div>

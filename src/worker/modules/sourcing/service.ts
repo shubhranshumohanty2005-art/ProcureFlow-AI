@@ -672,3 +672,74 @@ export function daysUntilDate(dateStr: string, referenceDate = new Date()): numb
   );
   return Math.round((startOfTarget.getTime() - startOfRef.getTime()) / 86_400_000);
 }
+
+// ============================================================
+// 8. VENDOR-PORTAL SANITIZATION (Zero Internal Org Leakage)
+// ============================================================
+
+export function sanitizeVendorForRole<
+  T extends {
+    bankAccountNumber?: string | null;
+    previousBankHash?: string | null;
+    qualityScore?: number;
+    deliveryScore?: number;
+    priceScore?: number;
+    riskScore?: number;
+    riskLevel?: string;
+    onTimeRatePct?: number;
+    invoiceErrorRatePct?: number;
+    avgLeadDays?: number;
+    portalUserId?: string | null;
+  },
+>(vendor: T, isVendorRole: boolean, maskFn: (acc: string) => string): Record<string, unknown> {
+  const base: Record<string, unknown> = {
+    ...vendor,
+    bankAccountNumber: vendor.bankAccountNumber ? maskFn(vendor.bankAccountNumber) : null,
+  };
+  delete base.previousBankHash;
+  if (isVendorRole) {
+    delete base.qualityScore;
+    delete base.deliveryScore;
+    delete base.priceScore;
+    delete base.riskScore;
+    delete base.riskLevel;
+    delete base.onTimeRatePct;
+    delete base.invoiceErrorRatePct;
+    delete base.avgLeadDays;
+    delete base.portalUserId;
+  }
+  return base;
+}
+
+export function sanitizeQuoteForVendor(quote: Record<string, unknown>): Record<string, unknown> {
+  const copy = { ...quote };
+  delete copy.priceAnomalyScore;
+  delete copy.priceAnomalyReason;
+  delete copy.isRecommended;
+  delete copy.recommendationScore;
+  delete copy.recommendationReason;
+  delete copy.prEstimatedTotalPaise;
+  delete copy.vendorQualityScore;
+  delete copy.vendorDeliveryScore;
+  delete copy.vendorOnTimeRatePct;
+  delete copy.vendorRiskLevel;
+  return copy;
+}
+
+export function sanitizePoForVendor(po: Record<string, unknown>): Record<string, unknown> {
+  const copy = { ...po };
+  delete copy.splitOrderFlag;
+  delete copy.splitOrderGroupId;
+  delete copy.buyerId;
+  return copy;
+}
+
+export function sanitizeContractForVendor(contract: Record<string, unknown>): Record<string, unknown> {
+  const copy = { ...contract };
+  delete copy.extractedData;
+  delete copy.extractedDataJson;
+  delete copy.aiConfidence;
+  delete copy.fileKey;
+  delete copy.reminderSentAt;
+  return copy;
+}

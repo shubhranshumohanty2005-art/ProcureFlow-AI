@@ -36,6 +36,10 @@ import {
   detectSplitOrders,
   extractContractFallback,
   rankQuotesForRecommendation,
+  sanitizeContractForVendor,
+  sanitizePoForVendor,
+  sanitizeQuoteForVendor,
+  sanitizeVendorForRole,
 } from './service.ts';
 
 export const sourcingRoutes = new Hono<AppEnv>();
@@ -56,11 +60,22 @@ sourcingRoutes.use('*', async (c, next) => {
   }
 });
 
-function maskVendorRow<T extends { bankAccountNumber: string | null }>(row: T) {
-  return {
-    ...row,
-    bankAccountNumber: row.bankAccountNumber ? maskAccountNumber(row.bankAccountNumber) : null,
-  };
+function maskVendorRow<
+  T extends {
+    bankAccountNumber: string | null;
+    previousBankHash?: string | null;
+    qualityScore?: number;
+    deliveryScore?: number;
+    priceScore?: number;
+    riskScore?: number;
+    riskLevel?: string;
+    onTimeRatePct?: number;
+    invoiceErrorRatePct?: number;
+    avgLeadDays?: number;
+    portalUserId?: string | null;
+  },
+>(row: T, isVendorRole = false) {
+  return sanitizeVendorForRole(row, isVendorRole, maskAccountNumber);
 }
 
 function escapeHtml(raw: string): string {
@@ -99,7 +114,10 @@ sourcingRoutes.get('/vendors', async (c) => {
   if (category && category !== 'all') conditions.push(eq(schema.vendors.category, category));
   if (riskLevel && riskLevel !== 'all') conditions.push(eq(schema.vendors.riskLevel, riskLevel));
   if (status && status !== 'all') conditions.push(eq(schema.vendors.status, status));
-  if (tenant.role === 'vendor' && tenant.vendorId) {
+  if (tenant.role === 'vendor') {
+    if (!tenant.vendorId) {
+      return fail(c, 'FORBIDDEN', 'No vendor account is linked to this user', 403);
+    }
     conditions.push(eq(schema.vendors.id, tenant.vendorId));
   }
 
@@ -121,15 +139,21 @@ sourcingRoutes.get('/vendors', async (c) => {
     );
   }
 
-  return ok(c, rows.map(maskVendorRow));
+  const isVendorRole = tenant.role === 'vendor';
+  return ok(c, rows.map((r) => maskVendorRow(r, isVendorRole)));
 });
 
 sourcingRoutes.get('/vendors/:id', async (c) => {
   const tenant = c.get('tenant')!;
   const vendorId = c.req.param('id');
 
-  if (tenant.role === 'vendor' && tenant.vendorId && tenant.vendorId !== vendorId) {
-    return fail(c, 'FORBIDDEN', 'Vendors can only access their own profile', 403);
+  if (tenant.role === 'vendor') {
+    if (!tenant.vendorId) {
+      return fail(c, 'FORBIDDEN', 'No vendor account is linked to this user', 403);
+    }
+    if (tenant.vendorId !== vendorId) {
+      return fail(c, 'FORBIDDEN', 'Vendors can only access their own profile', 403);
+    }
   }
 
   const db = getDb(c.env.DB);
@@ -202,32 +226,48 @@ sourcingRoutes.get('/vendors/:id', async (c) => {
         priceChangeVolatilityPct: 0,
       });
 
+      const isVendorRole = tenant.role === 'vendor';
       return {
-        ...maskVendorRow(vendor),
-        scorecard: {
-          qualityScore: vendor.qualityScore,
-          deliveryScore: vendor.deliveryScore,
-          priceScore: vendor.priceScore,
-          onTimeRatePct: vendor.onTimeRatePct,
-          invoiceErrorRatePct: vendor.invoiceErrorRatePct,
-          avgLeadDays: vendor.avgLeadDays,
-          riskScore: vendor.riskScore,
-          riskLevel: vendor.riskLevel,
-          breakdown: riskBreakdown.breakdown,
-          factors: riskBreakdown.factors,
-        },
-        bankChanges,
+        ...maskVendorRow(vendor, isVendorRole),
+        ...(isVendorRole
+          ? {}
+          : {
+              scorecard: {
+                qualityScore: vendor.qualityScore,
+                deliveryScore: vendor.deliveryScore,
+                priceScore: vendor.priceScore,
+                onTimeRatePct: vendor.onTimeRatePct,
+                invoiceErrorRatePct: vendor.invoiceErrorRatePct,
+                avgLeadDays: vendor.avgLeadDays,
+                riskScore: vendor.riskScore,
+                riskLevel: vendor.riskLevel,
+                breakdown: riskBreakdown.breakdown,
+                factors: riskBreakdown.factors,
+              },
+            }),
+        bankChanges: isVendorRole
+          ? bankChanges.map((bc) => ({
+              id: bc.id,
+              oldAccountMasked: bc.oldAccountMasked,
+              newAccountMasked: bc.newAccountMasked,
+              newIfsc: bc.newIfsc,
+              status: bc.status,
+              verifiedAt: bc.verifiedAt,
+              createdAt: bc.createdAt,
+            }))
+          : bankChanges,
         contracts: vendorContracts.map((cnt) => {
           const days = daysUntilDate(cnt.endDate);
-          return {
+          const enrichedCnt = {
             ...cnt,
             daysUntilExpiry: days,
-            isExpiringSoon: days >= 0 && days <= CONTRACT_EXPIRING_SOON_DAYS,
+            isExpiringSoon: cnt.status !== 'terminated' && days >= 0 && days <= CONTRACT_EXPIRING_SOON_DAYS,
           };
+          return isVendorRole ? sanitizeContractForVendor(enrichedCnt) : enrichedCnt;
         }),
         poCount: Number(poStats?.count ?? 0),
         totalPoSpendPaise: Number(poStats?.totalPaise ?? 0),
-        openAlerts: alerts,
+        openAlerts: isVendorRole ? [] : alerts,
       };
     },
   );
@@ -417,6 +457,18 @@ sourcingRoutes.post('/vendors/:id/bank-details', async (c) => {
     metadata: { changeId, alertId, newIfsc: normalizedIfsc },
   });
 
+  if (tenant.role === 'vendor') {
+    return ok(c, {
+      changeId,
+      vendorId,
+      oldAccountMasked,
+      newAccountMasked,
+      newIfsc: normalizedIfsc,
+      bankVerified: false,
+      status: 'pending',
+    }, 201);
+  }
+
   return ok(c, {
     changeId,
     alertId,
@@ -464,6 +516,9 @@ sourcingRoutes.post(
     if (!change) {
       return fail(c, 'NOT_FOUND', 'Bank change record not found', 404);
     }
+    if (change.status !== 'pending') {
+      return fail(c, 'CONFLICT', 'Bank change has already been reviewed', 409);
+    }
 
     const ts = nowIso();
     await db
@@ -474,7 +529,12 @@ sourcingRoutes.post(
         verifiedAt: ts,
         flaggedFraud: parsed.data.decision === 'rejected',
       })
-      .where(eq(schema.vendorBankChanges.id, changeId));
+      .where(
+        and(
+          eq(schema.vendorBankChanges.id, changeId),
+          eq(schema.vendorBankChanges.orgId, tenant.orgId),
+        ),
+      );
 
     const isVerified = parsed.data.decision === 'verified';
     await db
@@ -529,7 +589,10 @@ sourcingRoutes.post(
   },
 );
 
-sourcingRoutes.post('/vendors/:id/recalculate-risk', async (c) => {
+sourcingRoutes.post(
+  '/vendors/:id/recalculate-risk',
+  requireRoles('admin', 'finance', 'manager'),
+  async (c) => {
   const tenant = c.get('tenant')!;
   const user = c.get('user')!;
   const vendorId = c.req.param('id');
@@ -667,7 +730,10 @@ sourcingRoutes.get('/quotes', async (c) => {
   const conditions = [eq(schema.vendorQuotes.orgId, tenant.orgId)];
   if (prId) conditions.push(eq(schema.vendorQuotes.prId, prId));
   if (status && status !== 'all') conditions.push(eq(schema.vendorQuotes.status, status));
-  if (tenant.role === 'vendor' && tenant.vendorId) {
+  if (tenant.role === 'vendor') {
+    if (!tenant.vendorId) {
+      return fail(c, 'FORBIDDEN', 'No vendor account is linked to this user', 403);
+    }
     conditions.push(eq(schema.vendorQuotes.vendorId, tenant.vendorId));
   }
 
@@ -710,22 +776,26 @@ sourcingRoutes.get('/quotes', async (c) => {
     }
   }
 
-  const enriched = rows.map((r) => ({
-    ...r.quote,
-    vendorName: r.vendorName,
-    vendorCode: r.vendorCode,
-    vendorEmail: r.vendorEmail,
-    vendorQualityScore: r.vendorQualityScore,
-    vendorDeliveryScore: r.vendorDeliveryScore,
-    vendorOnTimeRatePct: r.vendorOnTimeRatePct,
-    vendorRiskLevel: r.vendorRiskLevel,
-    prNumber: r.prNumber,
-    prTitle: r.prTitle,
-    prCategory: r.prCategory,
-    prEstimatedTotalPaise: r.prEstimatedTotalPaise,
-    prStatus: r.prStatus,
-    items: itemsByQuote.get(r.quote.id) ?? [],
-  }));
+  const isVendorRole = tenant.role === 'vendor';
+  const enriched = rows.map((r) => {
+    const full = {
+      ...r.quote,
+      vendorName: r.vendorName,
+      vendorCode: r.vendorCode,
+      vendorEmail: r.vendorEmail,
+      vendorQualityScore: r.vendorQualityScore,
+      vendorDeliveryScore: r.vendorDeliveryScore,
+      vendorOnTimeRatePct: r.vendorOnTimeRatePct,
+      vendorRiskLevel: r.vendorRiskLevel,
+      prNumber: r.prNumber,
+      prTitle: r.prTitle,
+      prCategory: r.prCategory,
+      prEstimatedTotalPaise: r.prEstimatedTotalPaise,
+      prStatus: r.prStatus,
+      items: itemsByQuote.get(r.quote.id) ?? [],
+    };
+    return isVendorRole ? sanitizeQuoteForVendor(full) : full;
+  });
 
   return ok(c, enriched);
 });
@@ -739,8 +809,13 @@ sourcingRoutes.post('/quotes', async (c) => {
     return fail(c, 'VALIDATION_ERROR', 'Invalid quote data', 400, parsed.error.flatten());
   }
 
-  if (tenant.role === 'vendor' && tenant.vendorId && parsed.data.vendorId !== tenant.vendorId) {
-    return fail(c, 'FORBIDDEN', 'Vendors can only submit quotes for their own organization', 403);
+  if (tenant.role === 'vendor') {
+    if (!tenant.vendorId) {
+      return fail(c, 'FORBIDDEN', 'No vendor account is linked to this user', 403);
+    }
+    if (parsed.data.vendorId !== tenant.vendorId) {
+      return fail(c, 'FORBIDDEN', 'Vendors can only submit quotes for their own organization', 403);
+    }
   }
 
   const db = getDb(c.env.DB);
@@ -766,6 +841,14 @@ sourcingRoutes.post('/quotes', async (c) => {
 
   if (!pr) return fail(c, 'NOT_FOUND', 'Purchase request not found', 404);
   if (!vendor) return fail(c, 'NOT_FOUND', 'Vendor not found', 404);
+  if (['cancelled', 'completed', 'rejected', 'ordered'].includes(pr.status)) {
+    return fail(
+      c,
+      'INVALID_STATE',
+      `Cannot submit quotes for a purchase request in "${pr.status}" status`,
+      400,
+    );
+  }
 
   // Integer paise subtotal & GST calculation
   let subtotalPaise = 0;
@@ -861,7 +944,7 @@ sourcingRoutes.post('/quotes', async (c) => {
     });
   }
 
-  // Re-run smart vendor recommendation across ALL active quotes on this PR
+  // Re-run smart vendor recommendation across ALL submitted quotes on this PR
   const prQuotes = await db
     .select({
       id: schema.vendorQuotes.id,
@@ -878,7 +961,7 @@ sourcingRoutes.post('/quotes', async (c) => {
       and(
         eq(schema.vendorQuotes.orgId, tenant.orgId),
         eq(schema.vendorQuotes.prId, parsed.data.prId),
-        ne(schema.vendorQuotes.status, 'rejected'),
+        eq(schema.vendorQuotes.status, 'submitted'),
       ),
     )
     .all();
@@ -940,7 +1023,11 @@ sourcingRoutes.post('/quotes', async (c) => {
     .where(eq(schema.vendorQuotes.id, quoteId))
     .get();
 
-  return ok(c, saved, 201);
+  return ok(
+    c,
+    saved && tenant.role === 'vendor' ? sanitizeQuoteForVendor(saved) : saved,
+    201,
+  );
 });
 
 sourcingRoutes.post(
@@ -959,17 +1046,31 @@ sourcingRoutes.post(
       .get();
 
     if (!quote) return fail(c, 'NOT_FOUND', 'Quote not found', 404);
-    if (quote.status === 'selected') {
-      return fail(c, 'CONFLICT', 'Quote has already been selected', 409);
+    if (quote.status !== 'submitted') {
+      return fail(
+        c,
+        'CONFLICT',
+        `Quote cannot be selected from status "${quote.status}" (expected "submitted")`,
+        409,
+      );
     }
 
     const [pr, vendor, quoteItems, org] = await Promise.all([
       db
         .select()
         .from(schema.purchaseRequests)
-        .where(eq(schema.purchaseRequests.id, quote.prId))
+        .where(
+          and(
+            eq(schema.purchaseRequests.id, quote.prId),
+            eq(schema.purchaseRequests.orgId, tenant.orgId),
+          ),
+        )
         .get(),
-      db.select().from(schema.vendors).where(eq(schema.vendors.id, quote.vendorId)).get(),
+      db
+        .select()
+        .from(schema.vendors)
+        .where(and(eq(schema.vendors.id, quote.vendorId), eq(schema.vendors.orgId, tenant.orgId)))
+        .get(),
       db
         .select()
         .from(schema.vendorQuoteItems)
@@ -992,7 +1093,7 @@ sourcingRoutes.post(
     await db
       .update(schema.vendorQuotes)
       .set({ status: 'selected' })
-      .where(eq(schema.vendorQuotes.id, quoteId));
+      .where(and(eq(schema.vendorQuotes.id, quoteId), eq(schema.vendorQuotes.orgId, tenant.orgId)));
 
     await db
       .update(schema.vendorQuotes)
@@ -1094,7 +1195,12 @@ sourcingRoutes.post(
       await db
         .update(schema.purchaseRequests)
         .set({ status: 'ordered', updatedAt: ts })
-        .where(eq(schema.purchaseRequests.id, pr.id));
+        .where(
+          and(
+            eq(schema.purchaseRequests.id, pr.id),
+            eq(schema.purchaseRequests.orgId, tenant.orgId),
+          ),
+        );
     }
 
     let splitAlertId: string | null = null;
@@ -1177,7 +1283,7 @@ sourcingRoutes.post(
 // 3. NEGOTIATION ASSISTANT (AI drafts for human review)
 // ============================================================
 
-sourcingRoutes.get('/negotiations', async (c) => {
+sourcingRoutes.get('/negotiations', requireRoles('admin', 'finance', 'manager'), async (c) => {
   const tenant = c.get('tenant')!;
   const db = getDb(c.env.DB);
   const quoteId = c.req.query('quoteId')?.trim();
@@ -1391,8 +1497,13 @@ sourcingRoutes.post(
       .get();
 
     if (!row) return fail(c, 'NOT_FOUND', 'Negotiation draft not found', 404);
-    if (row.draft.status === 'sent') {
-      return fail(c, 'CONFLICT', 'Negotiation email has already been sent', 409);
+    if (row.draft.status !== 'draft') {
+      return fail(
+        c,
+        'CONFLICT',
+        `Negotiation draft cannot be sent from status "${row.draft.status}"`,
+        409,
+      );
     }
 
     const finalSubject = parsed.data?.subject ?? row.draft.subject;
@@ -1420,7 +1531,12 @@ sourcingRoutes.post(
         status: 'sent',
         sentAt: ts,
       })
-      .where(eq(schema.negotiationDrafts.id, draftId));
+      .where(
+        and(
+          eq(schema.negotiationDrafts.id, draftId),
+          eq(schema.negotiationDrafts.orgId, tenant.orgId),
+        ),
+      );
 
     await logAudit(c.env.DB, {
       orgId: tenant.orgId,
@@ -1459,7 +1575,10 @@ sourcingRoutes.get('/purchase-orders', async (c) => {
 
   const conditions = [eq(schema.purchaseOrders.orgId, tenant.orgId)];
   if (status && status !== 'all') conditions.push(eq(schema.purchaseOrders.status, status));
-  if (tenant.role === 'vendor' && tenant.vendorId) {
+  if (tenant.role === 'vendor') {
+    if (!tenant.vendorId) {
+      return fail(c, 'FORBIDDEN', 'No vendor account is linked to this user', 403);
+    }
     conditions.push(eq(schema.purchaseOrders.vendorId, tenant.vendorId));
   } else if (vendorId && vendorId !== 'all') {
     conditions.push(eq(schema.purchaseOrders.vendorId, vendorId));
@@ -1492,13 +1611,17 @@ sourcingRoutes.get('/purchase-orders', async (c) => {
     }
   }
 
-  let result = rows.map((r) => ({
-    ...r.po,
-    vendorName: r.vendorName,
-    vendorCode: r.vendorCode,
-    departmentName: r.departmentName,
-    itemCount: itemCounts.get(r.po.id) ?? 0,
-  }));
+  const isVendorRole = tenant.role === 'vendor';
+  let result = rows.map((r) => {
+    const item = {
+      ...r.po,
+      vendorName: r.vendorName,
+      vendorCode: r.vendorCode,
+      departmentName: r.departmentName,
+      itemCount: itemCounts.get(r.po.id) ?? 0,
+    };
+    return item;
+  });
 
   if (search) {
     result = result.filter(
@@ -1509,13 +1632,17 @@ sourcingRoutes.get('/purchase-orders', async (c) => {
     );
   }
 
-  return ok(c, result);
+  return ok(c, isVendorRole ? result.map((r) => sanitizePoForVendor(r)) : result);
 });
 
 sourcingRoutes.get('/purchase-orders/:id', async (c) => {
   const tenant = c.get('tenant')!;
   const poId = c.req.param('id');
   const db = getDb(c.env.DB);
+
+  if (tenant.role === 'vendor' && !tenant.vendorId) {
+    return fail(c, 'FORBIDDEN', 'No vendor account is linked to this user', 403);
+  }
 
   const po = await db
     .select()
@@ -1526,10 +1653,11 @@ sourcingRoutes.get('/purchase-orders/:id', async (c) => {
     .get();
 
   if (!po) return fail(c, 'NOT_FOUND', 'Purchase order not found', 404);
-  if (tenant.role === 'vendor' && tenant.vendorId && po.vendorId !== tenant.vendorId) {
+  if (tenant.role === 'vendor' && po.vendorId !== tenant.vendorId) {
     return fail(c, 'FORBIDDEN', 'Vendors can only access their own purchase orders', 403);
   }
 
+  const isVendorRole = tenant.role === 'vendor';
   const [vendor, department, items, grns, splitAlerts] = await Promise.all([
     db.select().from(schema.vendors).where(eq(schema.vendors.id, po.vendorId)).get(),
     db.select().from(schema.departments).where(eq(schema.departments.id, po.departmentId)).get(),
@@ -1544,22 +1672,25 @@ sourcingRoutes.get('/purchase-orders/:id', async (c) => {
       .where(and(eq(schema.goodsReceipts.orgId, tenant.orgId), eq(schema.goodsReceipts.poId, poId)))
       .orderBy(desc(schema.goodsReceipts.receivedDate))
       .all(),
-    db
-      .select()
-      .from(schema.fraudAlerts)
-      .where(
-        and(
-          eq(schema.fraudAlerts.orgId, tenant.orgId),
-          eq(schema.fraudAlerts.entityId, poId),
-          eq(schema.fraudAlerts.alertType, 'split_order'),
-        ),
-      )
-      .all(),
+    isVendorRole
+      ? Promise.resolve([])
+      : db
+          .select()
+          .from(schema.fraudAlerts)
+          .where(
+            and(
+              eq(schema.fraudAlerts.orgId, tenant.orgId),
+              eq(schema.fraudAlerts.entityId, poId),
+              eq(schema.fraudAlerts.alertType, 'split_order'),
+            ),
+          )
+          .all(),
   ]);
 
+  const basePo = isVendorRole ? sanitizePoForVendor(po) : po;
   return ok(c, {
-    ...po,
-    vendor: vendor ? maskVendorRow(vendor) : null,
+    ...basePo,
+    vendor: vendor ? maskVendorRow(vendor, isVendorRole) : null,
     department: department ?? null,
     items,
     grns,
@@ -1598,7 +1729,9 @@ sourcingRoutes.post(
     await db
       .update(schema.purchaseOrders)
       .set({ status: 'issued', issuedAt: ts, updatedAt: ts })
-      .where(eq(schema.purchaseOrders.id, poId));
+      .where(
+        and(eq(schema.purchaseOrders.id, poId), eq(schema.purchaseOrders.orgId, tenant.orgId)),
+      );
 
     await logAudit(c.env.DB, {
       orgId: tenant.orgId,
@@ -1650,7 +1783,7 @@ sourcingRoutes.post('/purchase-orders/:id/acknowledge', async (c) => {
   await db
     .update(schema.purchaseOrders)
     .set({ status: 'acknowledged', acknowledgedAt: ts, updatedAt: ts })
-    .where(eq(schema.purchaseOrders.id, poId));
+    .where(and(eq(schema.purchaseOrders.id, poId), eq(schema.purchaseOrders.orgId, tenant.orgId)));
 
   await logAudit(c.env.DB, {
     orgId: tenant.orgId,
@@ -1682,7 +1815,10 @@ sourcingRoutes.get('/contracts', async (c) => {
 
   const conditions = [eq(schema.contracts.orgId, tenant.orgId)];
   if (status && status !== 'all') conditions.push(eq(schema.contracts.status, status));
-  if (tenant.role === 'vendor' && tenant.vendorId) {
+  if (tenant.role === 'vendor') {
+    if (!tenant.vendorId) {
+      return fail(c, 'FORBIDDEN', 'No vendor account is linked to this user', 403);
+    }
     conditions.push(eq(schema.contracts.vendorId, tenant.vendorId));
   } else if (vendorId && vendorId !== 'all') {
     conditions.push(eq(schema.contracts.vendorId, vendorId));
@@ -1700,10 +1836,12 @@ sourcingRoutes.get('/contracts', async (c) => {
     .orderBy(schema.contracts.endDate)
     .all();
 
+  const isVendorRole = tenant.role === 'vendor';
   let result = rows.map((r) => {
     const days = daysUntilDate(r.contract.endDate);
-    const isExpiringSoon = days >= 0 && days <= CONTRACT_EXPIRING_SOON_DAYS;
-    const isExpired = days < 0;
+    const isActiveTerm = r.contract.status !== 'terminated';
+    const isExpiringSoon = isActiveTerm && days >= 0 && days <= CONTRACT_EXPIRING_SOON_DAYS;
+    const isExpired = isActiveTerm && days < 0;
     return {
       ...r.contract,
       vendorName: r.vendorName,
@@ -1730,7 +1868,7 @@ sourcingRoutes.get('/contracts', async (c) => {
     );
   }
 
-  return ok(c, result);
+  return ok(c, isVendorRole ? result.map((r) => sanitizeContractForVendor(r)) : result);
 });
 
 const extractContractInputSchema = z.object({
@@ -1738,7 +1876,10 @@ const extractContractInputSchema = z.object({
 });
 
 // Preview extraction for the UI modal before saving
-sourcingRoutes.post('/contracts/extract', async (c) => {
+sourcingRoutes.post(
+  '/contracts/extract',
+  requireRoles('admin', 'finance', 'manager'),
+  async (c) => {
   const body = await c.req.json().catch(() => null);
   const parsed = extractContractInputSchema.safeParse(body);
   if (!parsed.success) {
@@ -1771,6 +1912,8 @@ sourcingRoutes.post('/contracts', requireRoles('admin', 'finance', 'manager'), a
   if (!parsed.success) {
     return fail(c, 'VALIDATION_ERROR', 'Invalid contract payload', 400, parsed.error.flatten());
   }
+  const hasExplicitNoticePeriod =
+    typeof body === 'object' && body !== null && 'noticePeriodDays' in body && body.noticePeriodDays !== undefined;
 
   const db = getDb(c.env.DB);
   const vendor = await db
@@ -1816,7 +1959,7 @@ sourcingRoutes.post('/contracts', requireRoles('admin', 'finance', 'manager'), a
     if (!parsed.data.renewalDate && aiResult.data.renewalDate) {
       finalRenewalDate = aiResult.data.renewalDate;
     }
-    if (aiResult.data.noticePeriodDays != null && !parsed.data.noticePeriodDays) {
+    if (aiResult.data.noticePeriodDays != null && !hasExplicitNoticePeriod) {
       finalNoticeDays = aiResult.data.noticePeriodDays;
     }
     if (finalValuePaise === 0 && aiResult.data.valueRupees != null) {
@@ -1827,13 +1970,19 @@ sourcingRoutes.post('/contracts', requireRoles('admin', 'finance', 'manager'), a
     }
   }
 
+  if (finalEndDate < finalStartDate) {
+    return fail(c, 'VALIDATION_ERROR', 'Contract end date must be on or after the start date', 400);
+  }
+
   const daysLeft = daysUntilDate(finalEndDate);
   const computedStatus: ContractStatus =
-    daysLeft < 0
-      ? 'expired'
-      : daysLeft <= CONTRACT_EXPIRING_SOON_DAYS
-        ? 'expiring'
-        : parsed.data.status;
+    parsed.data.status === 'terminated'
+      ? 'terminated'
+      : daysLeft < 0
+        ? 'expired'
+        : daysLeft <= CONTRACT_EXPIRING_SOON_DAYS
+          ? 'expiring'
+          : parsed.data.status;
 
   const id = generateId('cnt');
   const ts = nowIso();
@@ -1927,6 +2076,9 @@ sourcingRoutes.post(
     const months = parsed.data?.durationMonths ?? 12;
     const newStartDate = new Date().toISOString().slice(0, 10);
     const newEndDate = parsed.data?.newEndDate ?? addMonthsIsoDate(contract.endDate, months);
+    if (newEndDate < newStartDate) {
+      return fail(c, 'VALIDATION_ERROR', 'Renewed end date must be on or after today', 400);
+    }
     const newValuePaise = parsed.data?.newValuePaise ?? contract.valuePaise;
     const ts = nowIso();
 
@@ -1941,7 +2093,7 @@ sourcingRoutes.post(
         reminderSentAt: null,
         updatedAt: ts,
       })
-      .where(eq(schema.contracts.id, contractId));
+      .where(and(eq(schema.contracts.id, contractId), eq(schema.contracts.orgId, tenant.orgId)));
 
     await logAudit(c.env.DB, {
       orgId: tenant.orgId,
@@ -1984,7 +2136,7 @@ sourcingRoutes.get('/portal/overview', async (c) => {
     if (!targetVendorId) {
       return fail(c, 'FORBIDDEN', 'No vendor account is linked to this user', 403);
     }
-  } else {
+  } else if (['admin', 'finance', 'manager'].includes(tenant.role)) {
     // Admin/finance/manager preview mode
     const requestedVendorId = c.req.query('vendorId')?.trim();
     if (requestedVendorId) {
@@ -2000,6 +2152,8 @@ sourcingRoutes.get('/portal/overview', async (c) => {
       targetVendorId = firstVendor?.id ?? null;
       isPreview = true;
     }
+  } else {
+    return fail(c, 'FORBIDDEN', 'Not permitted to access the vendor portal overview', 403);
   }
 
   if (!targetVendorId) {
@@ -2104,8 +2258,9 @@ sourcingRoutes.get('/portal/overview', async (c) => {
     .filter((p) => p.status !== 'cancelled')
     .reduce((sum, p) => sum + p.totalPaise, 0);
 
+  const isVendorRole = tenant.role === 'vendor';
   return ok(c, {
-    vendor: maskVendorRow(vendor),
+    vendor: maskVendorRow(vendor, isVendorRole),
     isPreview,
     availableVendors,
     stats: {
@@ -2116,20 +2271,33 @@ sourcingRoutes.get('/portal/overview', async (c) => {
       activeContractsCount: vendorContracts.filter((ct) => ct.status !== 'terminated').length,
       totalAwardedValuePaise,
     },
-    purchaseOrders: pos,
-    openPrs,
-    quotes: quotes.map((q) => ({
-      ...q.quote,
-      prNumber: q.prNumber,
-      prTitle: q.prTitle,
-    })),
+    purchaseOrders: isVendorRole ? pos.map((p) => sanitizePoForVendor(p)) : pos,
+    openPrs: isVendorRole
+      ? openPrs.map((pr) => ({
+          id: pr.id,
+          prNumber: pr.prNumber,
+          title: pr.title,
+          category: pr.category,
+          neededByDate: pr.neededByDate,
+          status: pr.status,
+        }))
+      : openPrs,
+    quotes: quotes.map((q) => {
+      const combined = {
+        ...q.quote,
+        prNumber: q.prNumber,
+        prTitle: q.prTitle,
+      };
+      return isVendorRole ? sanitizeQuoteForVendor(combined) : combined;
+    }),
     contracts: vendorContracts.map((ct) => {
       const days = daysUntilDate(ct.endDate);
-      return {
+      const enrichedCt = {
         ...ct,
         daysUntilExpiry: days,
-        isExpiringSoon: days >= 0 && days <= CONTRACT_EXPIRING_SOON_DAYS,
+        isExpiringSoon: ct.status !== 'terminated' && days >= 0 && days <= CONTRACT_EXPIRING_SOON_DAYS,
       };
+      return isVendorRole ? sanitizeContractForVendor(enrichedCt) : enrichedCt;
     }),
   });
 });
