@@ -1,4 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
+import { Hono } from 'hono';
+import { authMiddleware, requireAuth } from '../middleware/auth.ts';
+import type { AppEnv } from '../env.ts';
 import {
   assertNoHeaderInjection,
   dotStuffMime,
@@ -16,7 +19,6 @@ function makeEnv(overrides: Partial<Env> = {}): Env {
     AI: {} as Ai,
     ENVIRONMENT: 'production',
     APP_URL: 'https://procureflow-ai.codesentinel-app.workers.dev',
-    DEMO_MODE: 'false',
     AI_MODEL_PRIMARY: '@cf/meta/llama-3.3-70b-instruct-fp8-fast',
     AI_MODEL_FAST: '@cf/meta/llama-3.1-8b-instruct',
     AI_MODEL_VISION: '@cf/meta/llama-3.2-11b-vision-instruct',
@@ -190,6 +192,40 @@ describe('Gmail SMTP configuration & injection protection', () => {
     expect(res.sent).toBe(false);
     expect(res.provider).toBe('unconfigured');
     expect(logSpy).not.toHaveBeenCalled();
+
+    const devRes = await sendTelegramMessage(
+      makeEnv({ ENVIRONMENT: 'development' }),
+      '12345',
+      'Secret approval payload',
+    );
+    expect(devRes.sent).toBe(false);
+    expect(devRes.provider).toBe('unconfigured');
+    expect(logSpy).not.toHaveBeenCalled();
     logSpy.mockRestore();
+  });
+
+  it('rejects X-Demo-User header and demo: bearer tokens unconditionally', async () => {
+    const app = new Hono<AppEnv>();
+    app.use('/api/*', authMiddleware);
+    app.get('/api/protected', requireAuth, (c) => c.json({ ok: true, user: c.get('user') }));
+
+    const env = {
+      ...makeEnv({ ENVIRONMENT: 'development', FIREBASE_PROJECT_ID: 'test-project' }),
+      DEMO_MODE: 'true',
+    } as AppEnv['Bindings'];
+
+    const headerRes = await app.request(
+      'http://localhost/api/protected',
+      { headers: { 'X-Demo-User': 'admin@acme.in' } },
+      env,
+    );
+    expect(headerRes.status).toBe(401);
+
+    const bearerRes = await app.request(
+      'http://localhost/api/protected',
+      { headers: { Authorization: 'Bearer demo:admin@acme.in' } },
+      env,
+    );
+    expect(bearerRes.status).toBe(401);
   });
 });

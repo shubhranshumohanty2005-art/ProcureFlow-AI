@@ -14,7 +14,6 @@
   "vars": {
     "ENVIRONMENT": "production",
     "APP_URL": "https://procureflow-ai.codesentinel-app.workers.dev",
-    "DEMO_MODE": "false",
     "FIREBASE_PROJECT_ID": "procureflow-ai-a1863",
     "AI_MODEL_PRIMARY": "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
     "AI_MODEL_FAST": "@cf/meta/llama-3.1-8b-instruct",

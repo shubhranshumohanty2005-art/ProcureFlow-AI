@@ -39,7 +39,6 @@ function makeEnv(overrides: Partial<Env> = {}): Env {
     AI: {} as Ai,
     ENVIRONMENT: 'production',
     APP_URL: 'https://procureflow-ai.codesentinel-app.workers.dev',
-    DEMO_MODE: 'false',
     STORAGE_BACKEND: 'kv',
     AI_MODEL_PRIMARY: '@cf/meta/llama-3.3-70b-instruct-fp8-fast',
     AI_MODEL_FAST: '@cf/meta/llama-3.1-8b-instruct',

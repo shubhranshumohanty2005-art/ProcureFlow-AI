@@ -36,7 +36,7 @@ export function getFirebaseAuth(): Auth | null {
 
 export async function signInWithGoogleFirebase(): Promise<string> {
   const auth = getFirebaseAuth();
-  if (!auth) throw new Error('Firebase is not configured yet. Use Demo Mode or Email OTP.');
+  if (!auth) throw new Error('Firebase is not configured yet. Sign in with Email OTP or configure Firebase.');
   const provider = new GoogleAuthProvider();
   provider.setCustomParameters({ prompt: 'select_account' });
   const cred = await signInWithPopup(auth, provider);

@@ -27,7 +27,7 @@ app.use(
   cors({
     origin: (origin) => origin || '*',
     allowMethods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
-    allowHeaders: ['Content-Type', 'Authorization', 'X-Org-Id', 'X-Demo-User'],
+    allowHeaders: ['Content-Type', 'Authorization', 'X-Org-Id'],
     maxAge: 86400,
   }),
 );
@@ -46,7 +46,6 @@ app.get('/api/health', (c) => {
     status: 'healthy',
     service: 'procureflow-ai',
     environment: c.env.ENVIRONMENT,
-    demoMode: c.env.DEMO_MODE === 'true' && c.env.ENVIRONMENT !== 'production',
     storageBackend: persistent ? 'kv' : 'memory',
     ephemeralStorage: !persistent,
     ...getPublicCacheHealth(c.env),

@@ -5,6 +5,7 @@ import { Command } from 'cmdk';
 import {
   AlertTriangle,
   Bell,
+  Building2,
   ChevronLeft,
   ChevronRight,
   LogOut,
@@ -13,7 +14,6 @@ import {
   Search,
   Sparkles,
   Sun,
-  UserCheck,
   X,
 } from 'lucide-react';
 import { ROLE_LABELS } from '@shared/constants.ts';
@@ -25,17 +25,8 @@ import { cn } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 
-const DEMO_ROLES = [
-  { email: 'admin@acme.in', label: 'Admin (Ananya)' },
-  { email: 'manager@acme.in', label: 'Manager (Vikram)' },
-  { email: 'finance@acme.in', label: 'Finance (Priya)' },
-  { email: 'warehouse@acme.in', label: 'Warehouse (Karthik)' },
-  { email: 'employee@acme.in', label: 'Employee (Rohan)' },
-  { email: 'vendor@techcore.in', label: 'Vendor (Deepak)' },
-];
-
 export function AppLayout() {
-  const { user, logout, loginWithDemoEmail } = useAuth();
+  const { user, logout, switchOrg } = useAuth();
   const { theme, toggleTheme } = useTheme();
   const location = useLocation();
   const navigate = useNavigate();
@@ -155,7 +146,7 @@ export function AppLayout() {
         {!collapsed ? (
           <div className="flex items-center gap-2.5">
             <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-indigo-100 text-xs font-semibold text-[#4F46E5] dark:bg-indigo-950 dark:text-indigo-300">
-              {user?.name?.slice(0, 2).toUpperCase() ?? 'PF'}
+              {user?.name ? user.name.slice(0, 2).toUpperCase() : '—'}
             </div>
             <div className="min-w-0 flex-1">
               <div className="truncate text-xs font-medium text-foreground">{user?.name}</div>
@@ -233,27 +224,38 @@ export function AppLayout() {
           </div>
 
           <div className="flex items-center gap-2">
-            {/* Quick Demo Role Switcher */}
-            {import.meta.env.VITE_DEMO_MODE === 'true' && (
+            {/* Organization switcher (only shown when user belongs to multiple orgs) */}
+            {user && user.memberships.length > 1 ? (
               <div className="hidden md:flex items-center gap-1.5 rounded-lg border border-border bg-surface-muted/40 px-2 py-1">
-                <UserCheck className="h-3.5 w-3.5 text-[#4F46E5]" />
+                <Building2 className="h-3.5 w-3.5 text-[#4F46E5]" />
                 <select
-                  aria-label="Switch demo role"
-                  value={user?.email ?? ''}
-                  onChange={(e) => void loginWithDemoEmail(e.target.value)}
+                  aria-label="Switch organization"
+                  value={user.activeOrg?.id ?? ''}
+                  onChange={(e) => void switchOrg(e.target.value)}
                   className="bg-transparent text-xs font-medium text-foreground focus:outline-none cursor-pointer"
                 >
-                  {DEMO_ROLES.map((r) => (
-                    <option key={r.email} value={r.email} className="bg-surface text-foreground">
-                      {r.label}
+                  {user.memberships.map((m) => (
+                    <option key={m.id} value={m.id} className="bg-surface text-foreground">
+                      {m.name} ({ROLE_LABELS[m.role]})
                     </option>
                   ))}
                 </select>
               </div>
+            ) : (
+              user?.activeOrg && (
+                <div className="hidden md:flex items-center gap-1.5 rounded-lg border border-border bg-surface-muted/40 px-2.5 py-1 text-xs font-medium text-foreground">
+                  <Building2 className="h-3.5 w-3.5 text-[#4F46E5]" />
+                  <span className="max-w-[180px] truncate">{user.activeOrg.name}</span>
+                  <span className="text-muted">·</span>
+                  <span className="text-muted">{ROLE_LABELS[user.activeOrg.role]}</span>
+                </div>
+              )
             )}
 
             <Badge variant="brand" className="hidden sm:inline-flex">
-              INR (₹)
+              {user?.activeOrg?.currency === 'INR' || !user?.activeOrg?.currency
+                ? 'INR (₹)'
+                : user.activeOrg.currency}
             </Badge>
 
             <Button

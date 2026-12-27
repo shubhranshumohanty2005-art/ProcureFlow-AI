@@ -20,16 +20,11 @@ export async function sendTelegramMessage(
   },
 ): Promise<TelegramResult> {
   if (!isTelegramConfigured(env)) {
-    const allowDevConsole = env.DEMO_MODE === 'true' && env.ENVIRONMENT !== 'production';
-    if (!allowDevConsole) {
-      return {
-        sent: false,
-        provider: 'unconfigured',
-        error: 'Telegram bot not configured. Add TELEGRAM_BOT_TOKEN to enable alerts.',
-      };
-    }
-    console.log('[Telegram:console_dev] Telegram delivery simulated (TELEGRAM_BOT_TOKEN not set in local dev)');
-    return { sent: true, provider: 'console_dev' };
+    return {
+      sent: false,
+      provider: 'unconfigured',
+      error: 'Telegram bot not configured. Add TELEGRAM_BOT_TOKEN to enable alerts.',
+    };
   }
 
   const token = env.TELEGRAM_BOT_TOKEN!;

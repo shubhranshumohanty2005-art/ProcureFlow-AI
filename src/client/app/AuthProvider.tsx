@@ -4,10 +4,8 @@ import type { AuthUser } from '@shared/types.ts';
 import {
   api,
   getAuthToken,
-  getDemoUserEmail,
   setActiveOrgId,
   setAuthToken,
-  setDemoUserEmail,
 } from '@/lib/api';
 import { firebaseSignOut } from '@/lib/firebase';
 
@@ -16,7 +14,6 @@ interface AuthContextValue {
   loading: boolean;
   isAuthenticated: boolean;
   refreshUser: () => Promise<void>;
-  loginWithDemoEmail: (email: string) => Promise<void>;
   loginWithToken: (token: string) => Promise<void>;
   switchOrg: (orgId: string) => Promise<void>;
   logout: () => Promise<void>;
@@ -31,8 +28,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const refreshUser = useCallback(async () => {
     const token = getAuthToken();
-    const demoEmail = getDemoUserEmail();
-    if (!token && !demoEmail) {
+    if (!token) {
       setUser(null);
       setLoading(false);
       return;
@@ -44,7 +40,6 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     } catch {
       setUser(null);
       setAuthToken(null);
-      setDemoUserEmail(null);
     } finally {
       setLoading(false);
     }
@@ -54,21 +49,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     void refreshUser();
   }, [refreshUser]);
 
-  const loginWithDemoEmail = useCallback(
-    async (email: string) => {
-      setAuthToken(null);
-      setDemoUserEmail(email);
-      setActiveOrgId(null);
-      setLoading(true);
-      await refreshUser();
-      qc.clear();
-    },
-    [qc, refreshUser],
-  );
-
   const loginWithToken = useCallback(
     async (token: string) => {
-      setDemoUserEmail(null);
       setAuthToken(token);
       setLoading(true);
       await refreshUser();
@@ -89,7 +71,6 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const logout = useCallback(async () => {
     await firebaseSignOut().catch(() => undefined);
     setAuthToken(null);
-    setDemoUserEmail(null);
     setActiveOrgId(null);
     setUser(null);
     qc.clear();
@@ -102,7 +83,6 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         loading,
         isAuthenticated: Boolean(user),
         refreshUser,
-        loginWithDemoEmail,
         loginWithToken,
         switchOrg,
         logout,

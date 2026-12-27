@@ -1,7 +1,6 @@
 import type { ApiResponse } from '@shared/types.ts';
 
 const TOKEN_KEY = 'pf_auth_token';
-const DEMO_USER_KEY = 'pf_demo_user';
 const ORG_ID_KEY = 'pf_active_org_id';
 
 export function getAuthToken(): string | null {
@@ -11,15 +10,6 @@ export function getAuthToken(): string | null {
 export function setAuthToken(token: string | null): void {
   if (token) localStorage.setItem(TOKEN_KEY, token);
   else localStorage.removeItem(TOKEN_KEY);
-}
-
-export function getDemoUserEmail(): string | null {
-  return localStorage.getItem(DEMO_USER_KEY);
-}
-
-export function setDemoUserEmail(email: string | null): void {
-  if (email) localStorage.setItem(DEMO_USER_KEY, email);
-  else localStorage.removeItem(DEMO_USER_KEY);
 }
 
 export function getActiveOrgId(): string | null {
@@ -48,11 +38,9 @@ export async function apiFetch<T>(
 ): Promise<T> {
   const headers = new Headers(options.headers);
   const token = getAuthToken();
-  const demoUser = getDemoUserEmail();
   const orgId = getActiveOrgId();
 
   if (token) headers.set('Authorization', `Bearer ${token}`);
-  if (demoUser && !token) headers.set('X-Demo-User', demoUser);
   if (orgId) headers.set('X-Org-Id', orgId);
   if (options.json !== undefined) {
     headers.set('Content-Type', 'application/json');

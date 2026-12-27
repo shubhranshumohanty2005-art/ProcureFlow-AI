@@ -7,93 +7,70 @@ import { verifyFirebaseIdToken } from '../services/firebase-auth.ts';
 import { fail, generateId, nowIso } from '../lib/http.ts';
 
 /**
- * Authenticates requests via:
- * 1) Authorization: Bearer <Firebase ID Token> (verified via `jose` against Google JWKS)
- * 2) When DEMO_MODE === 'true', optional `X-Demo-User` header for frictionless local/demo preview
+ * Authenticates requests strictly via:
+ * Authorization: Bearer <Firebase ID Token> (verified via `jose` against Google JWKS)
  */
 export const authMiddleware = createMiddleware<AppEnv>(async (c, next) => {
   const authHeader = c.req.header('Authorization');
-  const demoUserHeader = c.req.header('X-Demo-User');
   const db = getDb(c.env.DB);
 
   c.set('user', null);
   c.set('tenant', null);
-  c.set('isDemoAuth', false);
-
-  const allowDemoAuth = c.env.DEMO_MODE === 'true' && c.env.ENVIRONMENT !== 'production';
 
   if (authHeader?.startsWith('Bearer ')) {
     const token = authHeader.slice(7).trim();
     const projectId = c.env.FIREBASE_PROJECT_ID;
 
-    if (projectId && !token.startsWith('demo:')) {
-      try {
-        const verified = await verifyFirebaseIdToken(token, projectId);
-        // Link accounts by verified email
-        let userRow = await db
-          .select()
-          .from(schema.users)
-          .where(eq(schema.users.firebaseUid, verified.uid))
-          .get();
+    if (!projectId) {
+      return fail(c, 'AUTH_NOT_CONFIGURED', 'Authentication provider is not configured', 503);
+    }
 
-        if (!userRow && verified.email) {
-          userRow = await db
-            .select()
-            .from(schema.users)
-            .where(eq(schema.users.email, verified.email))
-            .get();
-
-          if (userRow && verified.emailVerified) {
-            await db
-              .update(schema.users)
-              .set({
-                firebaseUid: verified.uid,
-                emailVerified: true,
-                avatarUrl: userRow.avatarUrl ?? verified.picture,
-                updatedAt: nowIso(),
-              })
-              .where(eq(schema.users.id, userRow.id));
-            userRow = { ...userRow, firebaseUid: verified.uid, emailVerified: true };
-          }
-        }
-
-        if (!userRow && verified.email) {
-          const id = generateId('usr');
-          const ts = nowIso();
-          await db.insert(schema.users).values({
-            id,
-            firebaseUid: verified.uid,
-            email: verified.email,
-            emailVerified: verified.emailVerified,
-            name: verified.name ?? verified.email.split('@')[0] ?? 'User',
-            avatarUrl: verified.picture,
-            createdAt: ts,
-            updatedAt: ts,
-          });
-          userRow = await db.select().from(schema.users).where(eq(schema.users.id, id)).get();
-        }
-
-        if (userRow) {
-          c.set('user', {
-            id: userRow.id,
-            firebaseUid: userRow.firebaseUid,
-            email: userRow.email,
-            name: userRow.name,
-            avatarUrl: userRow.avatarUrl,
-            emailVerified: userRow.emailVerified,
-            telegramChatId: userRow.telegramChatId,
-          });
-        }
-      } catch {
-        return fail(c, 'INVALID_TOKEN', 'Invalid or expired authentication token', 401);
-      }
-    } else if (allowDemoAuth && token.startsWith('demo:')) {
-      const demoEmail = token.slice(5).toLowerCase().trim();
-      const userRow = await db
+    try {
+      const verified = await verifyFirebaseIdToken(token, projectId);
+      // Link accounts by verified email
+      let userRow = await db
         .select()
         .from(schema.users)
-        .where(eq(schema.users.email, demoEmail))
+        .where(eq(schema.users.firebaseUid, verified.uid))
         .get();
+
+      if (!userRow && verified.email) {
+        userRow = await db
+          .select()
+          .from(schema.users)
+          .where(eq(schema.users.email, verified.email))
+          .get();
+
+        if (userRow && verified.emailVerified) {
+          await db
+            .update(schema.users)
+            .set({
+              firebaseUid: verified.uid,
+              emailVerified: true,
+              avatarUrl: userRow.avatarUrl ?? verified.picture,
+              updatedAt: nowIso(),
+            })
+            .where(eq(schema.users.id, userRow.id));
+          userRow = { ...userRow, firebaseUid: verified.uid, emailVerified: true };
+        }
+      }
+
+      if (!userRow && verified.email) {
+        const id = generateId('usr');
+        const ts = nowIso();
+        await db.insert(schema.users).values({
+          id,
+          firebaseUid: verified.uid,
+          email: verified.email,
+          emailVerified: verified.emailVerified,
+          name: verified.name ?? verified.email.split('@')[0] ?? 'User',
+          avatarUrl: verified.picture,
+          createdAt: ts,
+          updatedAt: ts,
+        });
+        userRow = await db.select().from(schema.users).where(eq(schema.users.id, id)).get();
+      }
+
       if (userRow) {
         c.set('user', {
           id: userRow.id,
@@ -101,29 +78,12 @@ export const authMiddleware = createMiddleware<AppEnv>(async (c, next) => {
           email: userRow.email,
           name: userRow.name,
           avatarUrl: userRow.avatarUrl,
-          emailVerified: true,
+          emailVerified: userRow.emailVerified,
           telegramChatId: userRow.telegramChatId,
         });
-        c.set('isDemoAuth', true);
       }
-    }
-  } else if (allowDemoAuth && demoUserHeader) {
-    const userRow = await db
-      .select()
-      .from(schema.users)
-      .where(eq(schema.users.email, demoUserHeader.toLowerCase().trim()))
-      .get();
-    if (userRow) {
-      c.set('user', {
-        id: userRow.id,
-        firebaseUid: userRow.firebaseUid,
-        email: userRow.email,
-        name: userRow.name,
-        avatarUrl: userRow.avatarUrl,
-        emailVerified: true,
-        telegramChatId: userRow.telegramChatId,
-      });
-      c.set('isDemoAuth', true);
+    } catch {
+      return fail(c, 'INVALID_TOKEN', 'Invalid or expired authentication token', 401);
     }
   }
 

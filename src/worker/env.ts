@@ -8,7 +8,6 @@ export interface Env {
   // Vars & Secrets
   ENVIRONMENT: string;
   APP_URL: string;
-  DEMO_MODE: string;
   STORAGE_BACKEND?: string;
   KV_DAILY_WRITE_LIMIT?: string;
 
@@ -70,7 +69,6 @@ export interface AppVariables {
   requestId: string;
   user: RequestUser | null;
   tenant: TenantContext | null;
-  isDemoAuth: boolean;
 }
 
 export type AppEnv = {

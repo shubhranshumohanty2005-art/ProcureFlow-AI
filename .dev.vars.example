@@ -3,7 +3,6 @@
 
 ENVIRONMENT=development
 APP_URL=http://localhost:5173
-DEMO_MODE=true
 
 # Firebase Authentication
 FIREBASE_PROJECT_ID=your-project-id
