@@ -266,12 +266,38 @@ window.__kbBoot = 'self.window = self; self.onmessage = e => { const d = e.data 
   .bar .right{margin-left:auto;display:flex;align-items:center;gap:20px;font-size:13px;font-weight:normal}
   .bar .issue{opacity:.75}
   .bar .pill{
-    background:#f2ece2;border:0;border-radius:2px;color:#100c08;
+    position:relative;overflow:hidden;display:inline-flex;align-items:center;justify-content:center;
+    background:#f2ece2;border:0;border-radius:9999px;color:#100c08;
     box-shadow:inset 0 0 0 1px rgba(242,236,226,.7);
-    padding:9px 17px 10px;font:normal 12.5px/1 var(--sans);letter-spacing:.02em;cursor:pointer;
-    transition:background .2s ease;
+    padding:9px 22px 10px;font:normal 12.5px/1 var(--sans);letter-spacing:.02em;cursor:pointer;
+    transition:border-color .3s ease;
   }
-  .bar .pill:hover{background:#fffaf1}
+  .bar .pill .ihb-dot{
+    position:absolute;left:18%;top:44%;width:8px;height:8px;border-radius:9999px;
+    background:#a3392c;opacity:0;pointer-events:none;
+    transition:all .3s ease;
+  }
+  .bar .pill .ihb-rest{
+    position:relative;z-index:1;display:inline-block;
+    transition:transform .3s ease,opacity .3s ease;
+  }
+  .bar .pill .ihb-hover{
+    position:absolute;inset:0;z-index:2;display:flex;align-items:center;justify-content:center;gap:6px;
+    color:#faf2e3;opacity:0;transform:translateX(-28px);pointer-events:none;
+    transition:transform .3s ease,opacity .3s ease;
+  }
+  .bar .pill:hover .ihb-dot,.bar .pill:focus-visible .ihb-dot{
+    left:0;top:0;width:100%;height:100%;transform:scale(1.8);opacity:1;
+  }
+  .bar .pill:hover .ihb-rest,.bar .pill:focus-visible .ihb-rest{
+    transform:translateX(28px);opacity:0;
+  }
+  .bar .pill:hover .ihb-hover,.bar .pill:focus-visible .ihb-hover{
+    transform:translateX(0);opacity:1;
+  }
+  @media (prefers-reduced-motion:reduce){
+    .bar .pill .ihb-dot,.bar .pill .ihb-rest,.bar .pill .ihb-hover{transition:none}
+  }
 
   /* ---------------- chapter titles ---------------- */
   .chapter{
@@ -597,14 +623,36 @@ window.__kbBoot = 'self.window = self; self.onmessage = e => { const d = e.data 
   #foot input::placeholder{color:#6f5e47;font-weight:normal}
   #foot input:focus{border-bottom-color:#993b2d;box-shadow:0 1px 0 #993b2d}
   #foot button{
-    display:flex;align-items:center;justify-content:center;gap:18px;min-height:44px;
+    position:relative;overflow:hidden;
+    display:flex;align-items:center;justify-content:center;gap:12px;min-height:44px;
     font:normal 11px/1 var(--sans);letter-spacing:.1em;text-transform:uppercase;
-    background:#9d382c;color:#faf2e3;border:1px solid rgba(79,18,13,.18);border-radius:1px;
-    padding:15px 18px;cursor:pointer;white-space:nowrap;
-    transition:background .2s ease,transform .2s ease;
+    background:#9d382c;color:#faf2e3;border:1px solid rgba(79,18,13,.18);border-radius:9999px;
+    padding:15px 24px;cursor:pointer;white-space:nowrap;
+    transition:transform .2s ease;
   }
-  #foot button span{font-size:17px;font-weight:normal;line-height:.6;letter-spacing:0}
-  #foot button:hover{background:#812d23}
+  #foot button .ihb-dot{
+    position:absolute;left:18%;top:44%;width:8px;height:8px;border-radius:9999px;
+    background:#241a13;opacity:0;pointer-events:none;transition:all .3s ease;
+  }
+  #foot button .ihb-rest{
+    position:relative;z-index:1;display:inline-flex;align-items:center;gap:10px;
+    transition:transform .3s ease,opacity .3s ease;
+  }
+  #foot button .ihb-hover{
+    position:absolute;inset:0;z-index:2;display:flex;align-items:center;justify-content:center;gap:8px;
+    color:#faf2e3;opacity:0;transform:translateX(-30px);pointer-events:none;
+    transition:transform .3s ease,opacity .3s ease;
+  }
+  #foot button:not(:disabled):hover .ihb-dot,#foot button:not(:disabled):focus-visible .ihb-dot{
+    left:0;top:0;width:100%;height:100%;transform:scale(1.8);opacity:1;
+  }
+  #foot button:not(:disabled):hover .ihb-rest,#foot button:not(:disabled):focus-visible .ihb-rest{
+    transform:translateX(30px);opacity:0;
+  }
+  #foot button:not(:disabled):hover .ihb-hover,#foot button:not(:disabled):focus-visible .ihb-hover{
+    transform:translateX(0);opacity:1;
+  }
+  #foot button span.arr{font-size:15px;font-weight:normal;line-height:.8;letter-spacing:0}
   #foot button:active{transform:translateY(1px)}
   #foot button:focus-visible,#foot a:focus-visible{outline:2px solid #8e3025;outline-offset:4px}
   #foot button:disabled{background:#877563;cursor:default;transform:none}
@@ -1761,7 +1809,7 @@ ${EDGE}
   <div class="bar" id="bar">
     <a class="brand" href="#top" data-go="top" aria-label="ProcureFlow AI — back to top">ProcureFlow<i>AI</i></a>
     <nav class="nav" aria-label="Sections"><a href="#how-it-works" data-go="0">How it works</a><a href="#features" data-go="atelier">Features</a></nav>
-    <div class="right"><span class="issue">Open Source</span><a class="pill" href="/login" data-go="signin">Sign in</a></div>
+    <div class="right"><span class="issue">Open Source</span><a class="pill" href="/login" data-go="signin"><span class="ihb-rest">Sign in</span><span class="ihb-hover" aria-hidden="true"><span>Sign in</span><span>→</span></span><span class="ihb-dot" aria-hidden="true"></span></a></div>
   </div>
 
   <!-- the landing: the house before the first craft -->
@@ -1895,7 +1943,7 @@ ${EDGE}
           <label class="c2"><span>Work email</span><input name="email" type="email" autocomplete="email" placeholder="you@company.com" required></label>
           <label class="c3"><span>Focus area</span>
             <input name="note" type="text" autocomplete="off" placeholder="Approvals, 3-way match, fraud alerts, vendor portal…"></label>
-          <button type="submit">Sign in to app<span aria-hidden="true">↗</span></button>
+          <button type="submit"><span class="ihb-rest">Sign in to app</span><span class="ihb-hover" aria-hidden="true"><span>Sign in to app</span><span class="arr">→</span></span><span class="ihb-dot" aria-hidden="true"></span></button>
           <p class="status" id="foot-status" role="status"></p>
         </form>
         <div class="foot-details" id="atelier">

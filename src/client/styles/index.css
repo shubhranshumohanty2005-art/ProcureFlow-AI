@@ -11,6 +11,8 @@
   --font-serif: "Instrument Serif", Georgia, Cambria, "Times New Roman", serif;
   --color-brand: #4f46e5;
   --color-brand-hover: #4338ca;
+  --color-primary: #4f46e5;
+  --color-primary-foreground: #ffffff;
   --color-background: var(--bg);
   --color-foreground: var(--fg);
   --color-surface: var(--surface);
