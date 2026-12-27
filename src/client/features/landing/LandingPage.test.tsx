@@ -47,7 +47,7 @@ describe('KiboriLandingPage (ProcureFlow AI)', () => {
     expect(markup).toContain('kibori-landing-page');
     expect(markup).toContain('src="/landing-pages/kibori.html"');
     expect(markup).toContain('aria-label="Interactive ProcureFlow AI landing page"');
-    expect(markup).toContain('sandbox="allow-scripts allow-popups allow-popups-to-escape-sandbox"');
+    expect(markup).toContain('sandbox="allow-scripts allow-same-origin allow-popups allow-popups-to-escape-sandbox"');
   });
 
   it('serves all 17 verified local binary assets with no external supabase URLs', () => {
@@ -66,7 +66,8 @@ describe('KiboriLandingPage (ProcureFlow AI)', () => {
     expect(html).toContain('Sign in');
     expect(html).toContain('data-go="signin"');
     expect(html).toContain("type: 'pf-navigate', to: '/login'");
-    expect(html).toContain('PROCUREFLOW');
+    expect(html).toContain('>Procure</span>');
+    expect(html).toContain('>Flow</em>');
 
     for (const chapter of ['Request', 'Approve', 'Quote', 'Order', 'Receive', 'Match', 'Protect', 'Pay']) {
       expect(html).toContain(`<div class="big">${chapter}</div>`);

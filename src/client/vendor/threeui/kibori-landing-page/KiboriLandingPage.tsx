@@ -81,7 +81,7 @@ export function KiboriLandingPage({
           ref={iframeRef}
           title="ProcureFlow AI"
           src="/landing-pages/kibori.html"
-          sandbox="allow-scripts allow-popups allow-popups-to-escape-sandbox"
+          sandbox="allow-scripts allow-same-origin allow-popups allow-popups-to-escape-sandbox"
           loading="eager"
           onLoad={() => setReady(true)}
           style={{
