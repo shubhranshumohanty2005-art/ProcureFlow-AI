@@ -11,7 +11,7 @@ import { operationsRoutes } from './modules/operations/routes.ts';
 import { financeRoutes } from './modules/finance/routes.ts';
 import { channelsRoutes } from './modules/channels/routes.ts';
 import { fileRoutes } from './modules/files/routes.ts';
-import { isEmailConfigured } from './services/email.ts';
+import { getEmailConfigReason, isEmailConfigured } from './services/email.ts';
 import { isTelegramConfigured } from './services/telegram.ts';
 import { isPersistentStorage } from './services/storage.ts';
 import { getPublicCacheHealth } from './services/redis-cache.ts';
@@ -51,6 +51,7 @@ app.get('/api/health', (c) => {
     ephemeralStorage: !persistent,
     ...getPublicCacheHealth(c.env),
     emailConfigured: isEmailConfigured(c.env),
+    emailConfigReason: getEmailConfigReason(c.env),
     telegramConfigured: isTelegramConfigured(c.env),
     timestamp: new Date().toISOString(),
   });

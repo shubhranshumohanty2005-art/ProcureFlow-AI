@@ -32,16 +32,37 @@ export interface SmtpSocketLike {
 
 export type SmtpSocketFactory = (host: string, port: number) => SmtpSocketLike;
 
+export type EmailConfigReason =
+  | 'ok'
+  | 'missing_user'
+  | 'missing_pass'
+  | 'placeholder_user'
+  | 'placeholder_pass'
+  | 'invalid_email_format'
+  | 'control_char_in_user'
+  | 'control_char_in_pass';
+
+/**
+ * Returns a safe, value-free diagnostic reason explaining why SMTP is/isn't configured.
+ */
+export function getEmailConfigReason(env: Env): EmailConfigReason {
+  const user = env.SMTP_USER?.trim();
+  const pass = env.SMTP_PASS?.trim();
+  if (!user) return 'missing_user';
+  if (!pass) return 'missing_pass';
+  if (user.includes('you@gmail.com') || user.includes('your-gmail')) return 'placeholder_user';
+  if (pass.includes('your-16-char') || pass.includes('REPLACE_WITH')) return 'placeholder_pass';
+  if (CONTROL_CHAR_RE.test(user)) return 'control_char_in_user';
+  if (CONTROL_CHAR_RE.test(pass)) return 'control_char_in_pass';
+  if (!EMAIL_ADDR_RE.test(user)) return 'invalid_email_format';
+  return 'ok';
+}
+
 /**
  * Checks whether Gmail SMTP credentials are configured and not placeholder strings.
  */
 export function isEmailConfigured(env: Env): boolean {
-  const user = env.SMTP_USER?.trim();
-  const pass = env.SMTP_PASS?.trim();
-  if (!user || !pass) return false;
-  if (user.includes('you@gmail.com') || user.includes('your-gmail')) return false;
-  if (pass.includes('your-16-char') || pass.includes('REPLACE_WITH')) return false;
-  return EMAIL_ADDR_RE.test(user) && !CONTROL_CHAR_RE.test(user) && !CONTROL_CHAR_RE.test(pass);
+  return getEmailConfigReason(env) === 'ok';
 }
 
 /**
