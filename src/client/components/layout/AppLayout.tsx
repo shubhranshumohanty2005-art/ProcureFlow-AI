@@ -334,13 +334,17 @@ export function AppLayout() {
       : []),
   ];
 
-  const moreMenuExtraItems = useMemo(
-    () =>
-      allowedNav.filter((item) =>
-        ['/spend-chat', '/audit', '/notifications', '/settings'].includes(item.to),
-      ),
-    [allowedNav],
-  );
+  const moreMenuExtraGroups = useMemo(() => {
+    const shownDefaultPaths = new Set(shownTabs.map((g) => g.defaultTo));
+    const map = new Map<string, NavItem[]>();
+    for (const item of allowedNav) {
+      if (shownDefaultPaths.has(item.to)) continue;
+      const list = map.get(item.group) ?? [];
+      list.push(item);
+      map.set(item.group, list);
+    }
+    return Array.from(map.entries());
+  }, [allowedNav, shownTabs]);
 
   return (
     <MotionConfig reducedMotion="user">
@@ -412,13 +416,17 @@ export function AppLayout() {
             <button
               ref={sheetBtnRef}
               type="button"
-              onClick={() => setMoreSheet((v) => !v)}
+              onClick={() => {
+                setMoreMenu(false);
+                setMoreSheet((v) => !v);
+              }}
               aria-label="More pages"
               aria-expanded={moreSheet}
               aria-haspopup="dialog"
-              className="cb-dock-btn lg:hidden"
+              className="cb-dock-btn"
             >
               <MoreHorizontal size={18} aria-hidden="true" />
+              <span className="cb-tipr">All pages</span>
             </button>
 
             <span
@@ -512,7 +520,7 @@ export function AppLayout() {
                 <motion.div
                   ref={moreMenuRef}
                   id="cb-more-menu"
-                  className="cb-float absolute right-0 top-[calc(100%+10px)] z-50 w-[256px] rounded-[20px] p-1.5"
+                  className="cb-float absolute right-0 top-[calc(100%+10px)] z-50 max-h-[72vh] w-[min(460px,calc(100vw-32px))] overflow-y-auto rounded-[22px] p-3"
                   initial={{ opacity: 0, y: -6, scale: 0.97 }}
                   animate={{ opacity: 1, y: 0, scale: 1 }}
                   exit={{ opacity: 0, y: -4, scale: 0.98, transition: { duration: 0.14 } }}
@@ -520,50 +528,73 @@ export function AppLayout() {
                   style={{ transformOrigin: 'top right' }}
                 >
                   {overflowTabs.length > 0 && (
-                    <div className="mb-1 border-b border-[var(--cb-line)] pb-1">
-                      {overflowTabs.map((g) => {
-                        const dest = g.allowedPaths.includes(g.defaultTo)
-                          ? g.defaultTo
-                          : g.allowedPaths[0];
-                        if (!dest) return null;
-                        const active = activeTopGroup?.id === g.id;
-                        return (
-                          <button
-                            key={g.id}
-                            type="button"
-                            onClick={() => go(dest)}
-                            className={`flex h-10 w-full cursor-pointer items-center gap-2.5 rounded-[12px] px-3 text-left text-[13px] font-semibold transition-colors ${
-                              active
-                                ? 'bg-[var(--cb-pill)] text-[var(--cb-on-pill)]'
-                                : 'text-[var(--cb-text)] hover:bg-[var(--cb-well)]'
-                            }`}
-                          >
-                            {g.label}
-                          </button>
-                        );
-                      })}
+                    <div className="mb-2.5 border-b border-[var(--cb-line)] pb-2.5">
+                      <p className="cb-faint px-2 pb-1.5 text-[10px] font-semibold uppercase tracking-[0.06em]">
+                        Sections
+                      </p>
+                      <div className="grid grid-cols-2 gap-1">
+                        {overflowTabs.map((g) => {
+                          const dest = g.allowedPaths.includes(g.defaultTo)
+                            ? g.defaultTo
+                            : g.allowedPaths[0];
+                          if (!dest) return null;
+                          const active = activeTopGroup?.id === g.id;
+                          return (
+                            <button
+                              key={g.id}
+                              type="button"
+                              onClick={() => go(dest)}
+                              className={`flex h-9 w-full cursor-pointer items-center gap-2 rounded-[11px] px-3 text-left text-[12.5px] font-semibold transition-colors ${
+                                active
+                                  ? 'bg-[var(--cb-pill)] text-[var(--cb-on-pill)]'
+                                  : 'text-[var(--cb-text)] hover:bg-[var(--cb-well)]'
+                              }`}
+                            >
+                              {g.label}
+                            </button>
+                          );
+                        })}
+                      </div>
                     </div>
                   )}
-                  <div className="grid gap-0.5">
-                    {moreMenuExtraItems.map((item) => {
-                      const Icon = item.icon;
-                      const active = matchesPath(location.pathname, item.to);
-                      return (
-                        <button
-                          key={item.to}
-                          type="button"
-                          onClick={() => go(item.to)}
-                          className={`flex h-10 w-full cursor-pointer items-center gap-2.5 rounded-[12px] px-3 text-left text-[13px] font-semibold transition-colors ${
-                            active
-                              ? 'bg-[var(--cb-pill)] text-[var(--cb-on-pill)]'
-                              : 'text-[var(--cb-text)] hover:bg-[var(--cb-well)]'
-                          }`}
-                        >
-                          <Icon size={16} aria-hidden="true" className={active ? '' : 'cb-muted'} />
-                          <span className="truncate">{item.label}</span>
-                        </button>
-                      );
-                    })}
+                  <div className="grid gap-3 sm:grid-cols-2">
+                    {moreMenuExtraGroups.map(([group, items]) => (
+                      <div key={group} className="space-y-0.5">
+                        <p className="cb-faint px-2 pb-1 text-[10px] font-semibold uppercase tracking-[0.06em]">
+                          {group}
+                        </p>
+                        {items.map((item) => {
+                          const Icon = item.icon;
+                          const active = matchesPath(location.pathname, item.to);
+                          return (
+                            <button
+                              key={item.to}
+                              type="button"
+                              onClick={() => go(item.to)}
+                              className={`flex h-9 w-full cursor-pointer items-center gap-2 rounded-[11px] px-2.5 text-left text-[12.5px] font-semibold transition-colors ${
+                                active
+                                  ? 'bg-[var(--cb-pill)] text-[var(--cb-on-pill)]'
+                                  : 'text-[var(--cb-text)] hover:bg-[var(--cb-well)]'
+                              }`}
+                            >
+                              <Icon size={15} aria-hidden="true" className={active ? '' : 'cb-muted'} />
+                              <span className="truncate flex-1">{item.label}</span>
+                              {item.badge && (
+                                <span
+                                  className={`rounded px-1.5 py-0.5 text-[9px] font-bold ${
+                                    active
+                                      ? 'bg-white/20 text-current'
+                                      : 'bg-[var(--cb-primary-soft)] text-[var(--cb-primary-ink)]'
+                                  }`}
+                                >
+                                  {item.badge}
+                                </span>
+                              )}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    ))}
                   </div>
                 </motion.div>
               )}
@@ -665,19 +696,19 @@ export function AppLayout() {
           </div>
         </main>
 
-        {/* Mobile More Sheet */}
+        {/* All Pages Popover (desktop left-dock popover / mobile bottom sheet) */}
         <AnimatePresence>
           {moreSheet && (
             <>
               <motion.button
                 type="button"
                 tabIndex={-1}
-                aria-label="Close more pages"
+                aria-label="Close all pages"
                 onClick={() => {
                   setMoreSheet(false);
                   sheetBtnRef.current?.focus();
                 }}
-                className="fixed inset-0 z-[44] bg-black/30 backdrop-blur-[2px] lg:hidden"
+                className="fixed inset-0 z-[44] bg-black/30 backdrop-blur-[2px]"
                 initial={{ opacity: 0 }}
                 animate={{ opacity: 1 }}
                 exit={{ opacity: 0 }}
@@ -686,53 +717,66 @@ export function AppLayout() {
                 role="dialog"
                 aria-modal="true"
                 aria-label="All pages"
-                className="cb-float fixed inset-x-3 bottom-[calc(max(12px,env(safe-area-inset-bottom))+68px)] z-[45] mx-auto max-h-[calc(100dvh-120px)] max-w-[380px] overflow-y-auto rounded-[24px] p-2 lg:hidden"
-                initial={{ opacity: 0, y: 16, scale: 0.97 }}
+                className="cb-float fixed inset-x-3 bottom-[calc(max(12px,env(safe-area-inset-bottom))+68px)] z-[45] mx-auto max-h-[calc(100dvh-120px)] max-w-[380px] overflow-y-auto rounded-[24px] p-3 lg:inset-x-auto lg:bottom-auto lg:left-[88px] lg:top-1/2 lg:mx-0 lg:max-h-[82vh] lg:w-[460px] lg:max-w-[calc(100vw-110px)] lg:-translate-y-1/2"
+                initial={{ opacity: 0, y: 12, scale: 0.97 }}
                 animate={{ opacity: 1, y: 0, scale: 1 }}
-                exit={{ opacity: 0, y: 10, scale: 0.98, transition: { duration: 0.16 } }}
-                transition={{ duration: 0.3, ease: BACK }}
+                exit={{ opacity: 0, y: 8, scale: 0.98, transition: { duration: 0.16 } }}
+                transition={{ duration: 0.28, ease: BACK }}
               >
-                <div className="flex items-center justify-between px-2.5 pb-1 pt-1">
-                  <p className="text-[15px] font-bold">Pages</p>
+                <div className="flex items-center justify-between px-2 pb-2 pt-0.5">
+                  <p className="text-[15px] font-bold">All Features</p>
                   <button
                     type="button"
                     onClick={() => setMoreSheet(false)}
                     aria-label="Close"
-                    className="cb-muted grid h-8 w-8 place-items-center rounded-full hover:bg-[var(--cb-well)]"
+                    className="cb-muted grid h-8 w-8 cursor-pointer place-items-center rounded-full hover:bg-[var(--cb-well)]"
                   >
                     <X size={16} />
                   </button>
                 </div>
-                {groups.map(([group, items]) => (
-                  <div key={group} className="mt-1">
-                    <p className="cb-faint px-3 pb-1 pt-2 text-[10.5px] font-semibold uppercase tracking-[0.06em]">
-                      {group}
-                    </p>
-                    <ul className="m-0 grid list-none gap-0.5 p-0">
-                      {items.map((item) => {
-                        const Icon = item.icon;
-                        const active = matchesPath(location.pathname, item.to);
-                        return (
-                          <li key={item.to}>
-                            <button
-                              type="button"
-                              onClick={() => go(item.to)}
-                              className={`flex h-10 w-full cursor-pointer items-center gap-3 rounded-[12px] px-3 text-left text-[13.5px] font-semibold ${
-                                active
-                                  ? 'bg-[var(--cb-pill)] text-[var(--cb-on-pill)]'
-                                  : 'text-[var(--cb-text)] hover:bg-[var(--cb-well)]'
-                              }`}
-                            >
-                              <Icon size={16} className={active ? '' : 'cb-muted'} />
-                              <span className="truncate">{item.label}</span>
-                            </button>
-                          </li>
-                        );
-                      })}
-                    </ul>
-                  </div>
-                ))}
-                <div className="mt-2 border-t border-[var(--cb-line)] pt-2">
+                <div className="grid gap-3 sm:grid-cols-2">
+                  {groups.map(([group, items]) => (
+                    <div key={group}>
+                      <p className="cb-faint px-2 pb-1 text-[10px] font-semibold uppercase tracking-[0.06em]">
+                        {group}
+                      </p>
+                      <ul className="m-0 grid list-none gap-0.5 p-0">
+                        {items.map((item) => {
+                          const Icon = item.icon;
+                          const active = matchesPath(location.pathname, item.to);
+                          return (
+                            <li key={item.to}>
+                              <button
+                                type="button"
+                                onClick={() => go(item.to)}
+                                className={`flex h-9 w-full cursor-pointer items-center gap-2.5 rounded-[11px] px-2.5 text-left text-[12.5px] font-semibold transition-colors ${
+                                  active
+                                    ? 'bg-[var(--cb-pill)] text-[var(--cb-on-pill)]'
+                                    : 'text-[var(--cb-text)] hover:bg-[var(--cb-well)]'
+                                }`}
+                              >
+                                <Icon size={15} className={active ? '' : 'cb-muted'} />
+                                <span className="truncate flex-1">{item.label}</span>
+                                {item.badge && (
+                                  <span
+                                    className={`rounded px-1.5 py-0.5 text-[9px] font-bold ${
+                                      active
+                                        ? 'bg-white/20 text-current'
+                                        : 'bg-[var(--cb-primary-soft)] text-[var(--cb-primary-ink)]'
+                                    }`}
+                                  >
+                                    {item.badge}
+                                  </span>
+                                )}
+                              </button>
+                            </li>
+                          );
+                        })}
+                      </ul>
+                    </div>
+                  ))}
+                </div>
+                <div className="mt-3 border-t border-[var(--cb-line)] pt-2 lg:hidden">
                   <button
                     type="button"
                     onClick={() => void logout().then(() => navigate('/login'))}
