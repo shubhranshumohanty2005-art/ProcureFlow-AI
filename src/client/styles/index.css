@@ -39,10 +39,16 @@
 
   /* Corbel default palette tokens (mono light) */
   --cb-bg: #efefed;
-  --cb-glass: rgba(255, 255, 255, 0.72);
-  --cb-glass-2: rgba(255, 255, 255, 0.82);
-  --cb-glass-3: rgba(255, 255, 255, 0.96);
+  --cb-mesh-a: #e1e1de;
+  --cb-mesh-b: #f9f9f7;
+  --cb-mesh-c: #e6e6e3;
+  --cb-dock: #121212;
+  --cb-on-dock: #f6f6f4;
+  --cb-glass: rgba(255, 255, 255, 0.64);
+  --cb-glass-2: rgba(255, 255, 255, 0.78);
+  --cb-glass-3: rgba(255, 255, 255, 0.94);
   --cb-rim: rgba(255, 255, 255, 0.92);
+  --cb-sat: 0;
   --cb-float: #fcfcfb;
   --cb-surface: #fcfcfb;
   --cb-surface-2: rgba(255, 255, 255, 0.62);
@@ -102,12 +108,18 @@
   --muted-foreground: #a1a1aa;
   --ring: #d4d4d8;
 
-  /* Corbel default palette tokens (mono dark — translucent over Flow Field) */
+  /* Corbel default palette tokens (mono dark) */
   --cb-bg: #0b0b0b;
-  --cb-glass: rgba(18, 18, 18, 0.72);
+  --cb-mesh-a: rgba(255, 255, 255, 0.05);
+  --cb-mesh-b: rgba(255, 255, 255, 0.025);
+  --cb-mesh-c: rgba(255, 255, 255, 0.035);
+  --cb-dock: rgba(255, 255, 255, 0.08);
+  --cb-on-dock: #ededeb;
+  --cb-glass: rgba(255, 255, 255, 0.045);
   --cb-glass-2: rgba(255, 255, 255, 0.08);
   --cb-glass-3: #202020;
-  --cb-rim: rgba(255, 255, 255, 0.09);
+  --cb-rim: rgba(255, 255, 255, 0.075);
+  --cb-sat: 0;
   --cb-float: #1a1a1a;
   --cb-surface: #161616;
   --cb-surface-2: rgba(255, 255, 255, 0.06);
@@ -158,10 +170,16 @@
 /* Pastel palette */
 :root[data-palette="pastel"] {
   --cb-bg: #e6ecef;
-  --cb-glass: rgba(255, 255, 255, 0.68);
-  --cb-glass-2: rgba(255, 255, 255, 0.78);
-  --cb-glass-3: rgba(255, 255, 255, 0.92);
-  --cb-rim: rgba(255, 255, 255, 0.85);
+  --cb-mesh-a: #bcd9f2;
+  --cb-mesh-b: #bfe6d6;
+  --cb-mesh-c: #f6cfc7;
+  --cb-dock: #14202a;
+  --cb-on-dock: #f3f7f8;
+  --cb-sat: 1;
+  --cb-glass: rgba(255, 255, 255, 0.5);
+  --cb-glass-2: rgba(255, 255, 255, 0.66);
+  --cb-glass-3: rgba(255, 255, 255, 0.86);
+  --cb-rim: rgba(255, 255, 255, 0.82);
   --cb-text: #14202a;
   --cb-muted: #4c5a65;
   --cb-faint: #5f6d78;
@@ -197,10 +215,16 @@
 
 .dark[data-palette="pastel"] {
   --cb-bg: #0c1216;
-  --cb-glass: rgba(16, 24, 30, 0.72);
+  --cb-mesh-a: rgba(70, 140, 200, 0.32);
+  --cb-mesh-b: rgba(46, 160, 128, 0.24);
+  --cb-mesh-c: rgba(230, 120, 95, 0.15);
+  --cb-dock: rgba(255, 255, 255, 0.08);
+  --cb-on-dock: #e8eef1;
+  --cb-sat: 1;
+  --cb-glass: rgba(255, 255, 255, 0.05);
   --cb-glass-2: rgba(255, 255, 255, 0.085);
   --cb-glass-3: #1d272e;
-  --cb-rim: rgba(255, 255, 255, 0.09);
+  --cb-rim: rgba(255, 255, 255, 0.075);
   --cb-text: #e8eef1;
   --cb-muted: #a7b3bb;
   --cb-faint: #8d9aa3;
@@ -234,10 +258,16 @@
 /* Ocean palette */
 :root[data-palette="ocean"] {
   --cb-bg: #e4ebf0;
-  --cb-glass: rgba(255, 255, 255, 0.68);
-  --cb-glass-2: rgba(255, 255, 255, 0.78);
-  --cb-glass-3: rgba(255, 255, 255, 0.92);
-  --cb-rim: rgba(255, 255, 255, 0.85);
+  --cb-mesh-a: #b4d3ef;
+  --cb-mesh-b: #b6e2e6;
+  --cb-mesh-c: #cfe0f3;
+  --cb-dock: #14202a;
+  --cb-on-dock: #f3f7f8;
+  --cb-sat: 1;
+  --cb-glass: rgba(255, 255, 255, 0.5);
+  --cb-glass-2: rgba(255, 255, 255, 0.66);
+  --cb-glass-3: rgba(255, 255, 255, 0.86);
+  --cb-rim: rgba(255, 255, 255, 0.82);
   --cb-text: #14202a;
   --cb-muted: #4c5a65;
   --cb-faint: #5f6d78;
@@ -273,10 +303,16 @@
 
 .dark[data-palette="ocean"] {
   --cb-bg: #0a1118;
-  --cb-glass: rgba(14, 22, 30, 0.72);
+  --cb-mesh-a: rgba(60, 130, 200, 0.34);
+  --cb-mesh-b: rgba(40, 160, 170, 0.24);
+  --cb-mesh-c: rgba(90, 140, 210, 0.16);
+  --cb-dock: rgba(255, 255, 255, 0.08);
+  --cb-on-dock: #e8eef1;
+  --cb-sat: 1;
+  --cb-glass: rgba(255, 255, 255, 0.05);
   --cb-glass-2: rgba(255, 255, 255, 0.085);
   --cb-glass-3: #1a2632;
-  --cb-rim: rgba(255, 255, 255, 0.09);
+  --cb-rim: rgba(255, 255, 255, 0.075);
   --cb-text: #e8eef1;
   --cb-muted: #a7b3bb;
   --cb-faint: #8d9aa3;
@@ -310,10 +346,16 @@
 /* Sage palette */
 :root[data-palette="sage"] {
   --cb-bg: #e9ebe4;
-  --cb-glass: rgba(255, 255, 255, 0.68);
-  --cb-glass-2: rgba(255, 255, 255, 0.78);
-  --cb-glass-3: rgba(255, 255, 255, 0.92);
-  --cb-rim: rgba(255, 255, 255, 0.85);
+  --cb-mesh-a: #cfe3c8;
+  --cb-mesh-b: #e6e2c6;
+  --cb-mesh-c: #c9e2d6;
+  --cb-dock: #14202a;
+  --cb-on-dock: #f3f7f8;
+  --cb-sat: 1;
+  --cb-glass: rgba(255, 255, 255, 0.5);
+  --cb-glass-2: rgba(255, 255, 255, 0.66);
+  --cb-glass-3: rgba(255, 255, 255, 0.86);
+  --cb-rim: rgba(255, 255, 255, 0.82);
   --cb-text: #14202a;
   --cb-muted: #4c5a65;
   --cb-faint: #5f6d78;
@@ -349,10 +391,16 @@
 
 .dark[data-palette="sage"] {
   --cb-bg: #0c120f;
-  --cb-glass: rgba(16, 24, 20, 0.72);
+  --cb-mesh-a: rgba(80, 160, 110, 0.28);
+  --cb-mesh-b: rgba(200, 180, 90, 0.14);
+  --cb-mesh-c: rgba(60, 150, 130, 0.2);
+  --cb-dock: rgba(255, 255, 255, 0.08);
+  --cb-on-dock: #e8eef1;
+  --cb-sat: 1;
+  --cb-glass: rgba(255, 255, 255, 0.05);
   --cb-glass-2: rgba(255, 255, 255, 0.085);
   --cb-glass-3: #1b2722;
-  --cb-rim: rgba(255, 255, 255, 0.09);
+  --cb-rim: rgba(255, 255, 255, 0.075);
   --cb-text: #e8eef1;
   --cb-muted: #a7b3bb;
   --cb-faint: #8d9aa3;
@@ -603,9 +651,152 @@
   backdrop-filter: none;
 }
 
+.cb-float {
+  background: var(--cb-float);
+  box-shadow: var(--cb-shadow-pop), inset 0 0 0 1px var(--cb-line);
+}
+
+.cb-av {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  border-radius: 50%;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  background: hsl(var(--h, 206) calc(62% * var(--cb-sat, 0)) 88%);
+  color: hsl(var(--h, 206) calc(45% * var(--cb-sat, 0)) 24%);
+}
+
+.dark .cb-av {
+  background: hsl(var(--h, 206) calc(32% * var(--cb-sat, 0)) 28%);
+  color: hsl(var(--h, 206) calc(80% * var(--cb-sat, 0)) 88%);
+}
+
+/* Corbel ambient soft drifting mesh background (no live video / canvas) */
+.cb-mesh i {
+  position: absolute;
+  border-radius: 50%;
+  filter: blur(60px);
+  opacity: 0.95;
+}
+.cb-mesh i:nth-child(1) {
+  width: 62vmax;
+  height: 62vmax;
+  left: -18vmax;
+  top: -24vmax;
+  background: radial-gradient(closest-side, var(--cb-mesh-a), transparent);
+  animation: cb-drift-a 26s ease-in-out infinite alternate;
+}
+.cb-mesh i:nth-child(2) {
+  width: 70vmax;
+  height: 70vmax;
+  right: -24vmax;
+  bottom: -30vmax;
+  background: radial-gradient(closest-side, var(--cb-mesh-b), transparent);
+  animation: cb-drift-b 32s ease-in-out infinite alternate;
+}
+.cb-mesh i:nth-child(3) {
+  width: 46vmax;
+  height: 46vmax;
+  right: 8vmax;
+  top: -16vmax;
+  background: radial-gradient(closest-side, var(--cb-mesh-c), transparent);
+  animation: cb-drift-c 22s ease-in-out infinite alternate;
+}
+@keyframes cb-drift-a {
+  to { transform: translate3d(8vmax, 6vmax, 0) scale(1.08); }
+}
+@keyframes cb-drift-b {
+  to { transform: translate3d(-7vmax, -5vmax, 0) scale(1.1); }
+}
+@keyframes cb-drift-c {
+  to { transform: translate3d(-6vmax, 7vmax, 0) scale(0.92); }
+}
+
+.cb-dock-btn {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 42px;
+  height: 42px;
+  border-radius: 50%;
+  opacity: 0.74;
+  cursor: pointer;
+  transition: opacity 0.2s, background-color 0.2s;
+}
+.cb-dock-btn:hover,
+.cb-dock-btn:focus-visible,
+.cb-dock-btn[aria-current="page"],
+.cb-dock-btn[aria-expanded="true"] {
+  opacity: 1;
+  background: rgba(255, 255, 255, 0.14);
+}
+.cb-dock-btn[aria-current="page"]::after {
+  content: "";
+  position: absolute;
+  right: 3px;
+  top: 50%;
+  width: 5px;
+  height: 5px;
+  margin-top: -2.5px;
+  border-radius: 50%;
+  background: var(--cb-mint);
+}
+:root[data-palette="mono"]:not(.dark) .cb-dock-btn[aria-current="page"]::after {
+  background: #ffffff;
+}
+.cb-tipr {
+  position: absolute;
+  left: calc(100% + 14px);
+  top: 50%;
+  translate: 0 -50%;
+  padding: 6px 10px;
+  border-radius: 10px;
+  background: var(--cb-float);
+  color: var(--cb-text);
+  box-shadow: var(--cb-shadow-pop);
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.18s;
+  z-index: 60;
+}
+.cb-dock-btn:hover .cb-tipr,
+.cb-dock-btn:focus-visible .cb-tipr {
+  opacity: 1;
+}
+@media (max-width: 1023.98px) {
+  .cb-dock-btn[aria-current="page"]::after {
+    right: auto;
+    left: 50%;
+    top: auto;
+    bottom: 3px;
+    margin: 0 0 0 -2.5px;
+  }
+  .cb-tipr {
+    display: none;
+  }
+}
+
+.cb-noscroll {
+  scrollbar-width: none;
+}
+.cb-noscroll::-webkit-scrollbar {
+  display: none;
+}
+
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation: none;
+  mix-blend-mode: normal;
+}
+
 @media (prefers-reduced-motion: reduce) {
   [data-workspace="app"] .pf-widget-card,
-  .cb-ping::after {
+  .cb-ping::after,
+  .cb-mesh i {
     transition: none;
     animation: none;
   }
@@ -614,8 +805,8 @@
 @layer base {
   html, body {
     font-family: var(--font-sans);
-    background-color: var(--bg);
-    color: var(--fg);
+    background-color: var(--cb-bg);
+    color: var(--cb-text);
   }
 
   * {

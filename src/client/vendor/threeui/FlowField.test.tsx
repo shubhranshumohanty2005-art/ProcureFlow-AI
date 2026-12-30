@@ -126,7 +126,7 @@ describe('ThreeUI Flow Field integration', () => {
     expect(html).toContain('fixed inset-0 z-0');
   });
 
-  it('mounts FlowFieldBackdrop in AppLayout only in dark mode', () => {
+  it('uses the Corbel shell mesh background in AppLayout without mounting FlowFieldBackdrop', () => {
     const qc = new QueryClient();
 
     themeMock.theme = 'dark';
@@ -137,7 +137,9 @@ describe('ThreeUI Flow Field integration', () => {
         </MemoryRouter>
       </QueryClientProvider>,
     );
-    expect(darkHtml).toContain('data-testid="flow-field-backdrop"');
+    expect(darkHtml).not.toContain('data-testid="flow-field-backdrop"');
+    expect(darkHtml).not.toContain('data-testid="flow-field-static-bg"');
+    expect(darkHtml).toContain('cb-mesh');
 
     themeMock.theme = 'light';
     const lightHtml = renderToStaticMarkup(
@@ -149,5 +151,6 @@ describe('ThreeUI Flow Field integration', () => {
     );
     expect(lightHtml).not.toContain('data-testid="flow-field-backdrop"');
     expect(lightHtml).not.toContain('data-testid="flow-field-static-bg"');
+    expect(lightHtml).toContain('cb-mesh');
   });
 });

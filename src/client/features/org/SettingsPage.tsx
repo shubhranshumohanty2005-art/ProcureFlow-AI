@@ -329,7 +329,7 @@ export function SettingsPage() {
             <div>
               <div className="text-sm font-medium text-foreground">Theme</div>
               <div className="text-xs text-muted">
-                Dark mode displays the animated Flow Field backdrop behind glass cards.
+                Dark mode switches to Corbel&apos;s ambient dark palette and frosted glass surfaces.
               </div>
             </div>
             <CorbelSegmented<Theme>
