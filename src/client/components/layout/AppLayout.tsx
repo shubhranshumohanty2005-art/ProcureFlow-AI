@@ -656,8 +656,8 @@ export function AppLayout() {
           </div>
         </header>
 
-        {/* Scrollable route viewport */}
-        <main className="relative z-10 min-w-0 flex-1 overflow-y-auto px-4 pb-[112px] pt-1 sm:px-6 lg:pb-10 lg:pl-[96px] lg:pr-7">
+        {/* Scrollable route viewport (no z-index stacking context so page drawers/modals render above header & dock) */}
+        <main className="min-w-0 flex-1 overflow-y-auto px-4 pb-[112px] pt-1 sm:px-6 lg:pb-10 lg:pl-[96px] lg:pr-7">
           <div className="mx-auto w-full max-w-[100rem] space-y-4">
             {/* Secondary glass PillTabs for multi-page groups */}
             {subItems.length > 0 && (

@@ -567,13 +567,30 @@ function CreatePrDrawer({
     },
   });
 
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [onClose]);
+
   const onSubmit = form.handleSubmit((values) => {
     createMutation.mutate(values);
   });
 
   return (
-    <div className="fixed inset-0 z-50 flex justify-end bg-slate-950/45 backdrop-blur-[2px]">
-      <div className="flex h-full w-full max-w-2xl flex-col border-l border-border bg-surface shadow-2xl">
+    <div
+      className="fixed inset-0 z-[70] flex justify-end bg-slate-950/50 backdrop-blur-[3px]"
+      onClick={onClose}
+    >
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label="New Purchase Request"
+        onClick={(e) => e.stopPropagation()}
+        className="flex h-full w-full max-w-2xl flex-col border-l border-border bg-surface shadow-2xl"
+      >
         <div className="flex items-center justify-between border-b border-border px-6 py-4">
           <div>
             <h2 className="text-lg font-semibold text-foreground">New Purchase Request</h2>
@@ -820,6 +837,14 @@ function CreatePrDrawer({
               </div>
               <div className="flex flex-wrap items-center gap-2">
                 <Button
+                  type="button"
+                  variant="ghost"
+                  disabled={createMutation.isPending}
+                  onClick={onClose}
+                >
+                  Cancel
+                </Button>
+                <Button
                   type="submit"
                   variant="outline"
                   disabled={createMutation.isPending}
@@ -913,8 +938,17 @@ function PrDetailDrawer({
       activePendingStep.approverRole === currentRole);
 
   return (
-    <div className="fixed inset-0 z-50 flex justify-end bg-slate-950/45 backdrop-blur-[2px]">
-      <div className="flex h-full w-full max-w-2xl flex-col border-l border-border bg-surface shadow-2xl">
+    <div
+      className="fixed inset-0 z-[70] flex justify-end bg-slate-950/50 backdrop-blur-[3px]"
+      onClick={onClose}
+    >
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label="Purchase Request Details"
+        onClick={(e) => e.stopPropagation()}
+        className="flex h-full w-full max-w-2xl flex-col border-l border-border bg-surface shadow-2xl"
+      >
         <div className="flex items-center justify-between border-b border-border px-6 py-4">
           <div>
             {pr ? (
