@@ -1,11 +1,16 @@
 import React, { createContext, useContext, useEffect, useState } from 'react';
 
-type Theme = 'light' | 'dark';
+export type Theme = 'light' | 'dark';
+export type CorbelPalette = 'mono' | 'pastel' | 'ocean' | 'sage';
+
+const VALID_PALETTES: readonly CorbelPalette[] = ['mono', 'pastel', 'ocean', 'sage'];
 
 interface ThemeContextValue {
   theme: Theme;
+  palette: CorbelPalette;
   toggleTheme: () => void;
   setTheme: (t: Theme) => void;
+  setPalette: (p: CorbelPalette) => void;
 }
 
 const ThemeContext = createContext<ThemeContextValue | null>(null);
@@ -17,17 +22,32 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
     return window.matchMedia?.('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
   });
 
+  const [palette, setPaletteState] = useState<CorbelPalette>(() => {
+    const saved = localStorage.getItem('pf_palette');
+    if (saved && (VALID_PALETTES as readonly string[]).includes(saved)) {
+      return saved as CorbelPalette;
+    }
+    return 'mono';
+  });
+
   useEffect(() => {
     const root = document.documentElement;
     root.classList.toggle('dark', theme === 'dark');
+    root.dataset.theme = theme;
     localStorage.setItem('pf_theme', theme);
   }, [theme]);
 
+  useEffect(() => {
+    document.documentElement.dataset.palette = palette;
+    localStorage.setItem('pf_palette', palette);
+  }, [palette]);
+
   const setTheme = (t: Theme) => setThemeState(t);
+  const setPalette = (p: CorbelPalette) => setPaletteState(p);
   const toggleTheme = () => setThemeState((prev) => (prev === 'dark' ? 'light' : 'dark'));
 
   return (
-    <ThemeContext.Provider value={{ theme, toggleTheme, setTheme }}>
+    <ThemeContext.Provider value={{ theme, palette, toggleTheme, setTheme, setPalette }}>
       {children}
     </ThemeContext.Provider>
   );

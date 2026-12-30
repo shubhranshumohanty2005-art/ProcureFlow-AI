@@ -15,13 +15,14 @@ import { toast } from 'sonner';
 import { PO_STATUSES } from '@shared/constants.ts';
 import { formatINR, formatINRCompact } from '@shared/money.ts';
 import { api } from '@/lib/api';
-import { cn, formatDateIN } from '@/lib/utils';
+import { formatDateIN } from '@/lib/utils';
 import { useAuth } from '@/app/AuthProvider';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { DraggableKpiGrid } from '@/components/shared/DraggableKpiGrid';
+import { CorbelSegmented } from '@/components/corbel/CorbelPrimitives';
 import {
   EmptyState,
   ErrorState,
@@ -167,6 +168,15 @@ export function PurchaseOrdersPage() {
     return { open, totalValue, awaitingAck, splitFlagged };
   }, [allPosQuery.data]);
 
+  const statusCounts = useMemo(() => {
+    const list = allPosQuery.data ?? [];
+    const counts: Partial<Record<string, number>> = { all: list.length };
+    for (const st of PO_STATUSES) {
+      counts[st] = list.filter((p) => p.status === st).length;
+    }
+    return counts;
+  }, [allPosQuery.data]);
+
   return (
     <div className="space-y-6">
       <PageHeader
@@ -216,22 +226,19 @@ export function PurchaseOrdersPage() {
       {/* Filters */}
       <Card>
         <CardContent className="flex flex-col gap-3 p-4 lg:flex-row lg:items-center lg:justify-between">
-          <div className="flex flex-wrap items-center gap-1.5">
-            {(['all', ...PO_STATUSES] as const).map((st) => (
-              <button
-                key={st}
-                type="button"
-                onClick={() => setStatusFilter(st)}
-                className={cn(
-                  'rounded-full px-3 py-1 text-xs font-medium capitalize transition-colors cursor-pointer',
-                  statusFilter === st
-                    ? 'bg-[#4F46E5] text-white'
-                    : 'bg-surface-muted text-muted hover:text-foreground',
-                )}
-              >
-                {st === 'all' ? 'All Statuses' : st.replace(/_/g, ' ')}
-              </button>
-            ))}
+          <div className="overflow-x-auto pb-0.5">
+            <CorbelSegmented<string>
+              tabs
+              small
+              label="Purchase order status"
+              value={statusFilter}
+              onChange={setStatusFilter}
+              counts={statusCounts}
+              items={(['all', ...PO_STATUSES] as const).map((st) => ({
+                id: st,
+                label: st === 'all' ? 'All' : st.replace(/_/g, ' ').replace(/\b\w/g, (ch) => ch.toUpperCase()),
+              }))}
+            />
           </div>
           <div className="relative w-full lg:w-64">
             <Search className="pointer-events-none absolute left-2.5 top-2.5 h-4 w-4 text-muted" />

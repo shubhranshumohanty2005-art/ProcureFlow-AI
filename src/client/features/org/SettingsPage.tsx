@@ -8,6 +8,7 @@ import {
   Copy,
   Mail,
   MailPlus,
+  Palette,
   Pencil,
   Plus,
   Shield,
@@ -18,8 +19,10 @@ import {
 import { ROLES, ROLE_LABELS, type Role } from '@shared/constants.ts';
 import { api } from '@/lib/api';
 import { useAuth } from '@/app/AuthProvider';
+import { useTheme, type Theme } from '@/app/ThemeProvider';
 import { PageHeader, LoadingState, EmptyState, ErrorState } from '@/components/shared/DataStates';
 import { DraggableKpiGrid } from '@/components/shared/DraggableKpiGrid';
+import { CorbelPalettePicker, CorbelSegmented } from '@/components/corbel/CorbelPrimitives';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -71,6 +74,7 @@ const NON_ADMIN_INTERNAL_ROLES = ROLES.filter((r) => r !== 'vendor' && r !== 'ad
 
 export function SettingsPage() {
   const { user, switchOrg } = useAuth();
+  const { theme, setTheme, palette, setPalette } = useTheme();
   const qc = useQueryClient();
   const isAdmin = user?.activeOrg?.role === 'admin';
   const canManageAdmins = Boolean(user?.canManageAdmins);
@@ -309,6 +313,46 @@ export function SettingsPage() {
           },
         ]}
       />
+
+      <Card className="cb-pane">
+        <CardHeader>
+          <CardTitle className="flex items-center gap-2">
+            <Palette className="h-4 w-4 text-[var(--cb-primary)]" />
+            Appearance
+          </CardTitle>
+          <CardDescription>
+            Choose your light or dark theme and Corbel dashboard color palette. Changes apply immediately on this device.
+          </CardDescription>
+        </CardHeader>
+        <CardContent className="space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <div className="text-sm font-medium text-foreground">Theme</div>
+              <div className="text-xs text-muted">
+                Dark mode displays the animated Flow Field backdrop behind glass cards.
+              </div>
+            </div>
+            <CorbelSegmented<Theme>
+              label="Theme"
+              items={[
+                { id: 'light', label: 'Light' },
+                { id: 'dark', label: 'Dark' },
+              ]}
+              value={theme}
+              onChange={setTheme}
+            />
+          </div>
+          <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border pt-4">
+            <div>
+              <div className="text-sm font-medium text-foreground">Color Palette</div>
+              <div className="text-xs text-muted">
+                Mono by default. Status colors stay clear in every palette.
+              </div>
+            </div>
+            <CorbelPalettePicker value={palette} onChange={setPalette} />
+          </div>
+        </CardContent>
+      </Card>
 
       <div className="grid gap-6 lg:grid-cols-3">
         <Card className="lg:col-span-2">
